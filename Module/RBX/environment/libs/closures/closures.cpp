@@ -7,6 +7,117 @@ namespace Closures
 std::unordered_set<Closure *> HiddenClosures;
 std::vector<HiddenLevel> HiddenLevels;
 
+int hookproto(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+
+    Closure *protoCl = to_closure(L, 1);
+    if (!protoCl || protoCl->isC || !protoCl->l.p)
+        luaL_argerror(L, 1, ("Lua proto expected"));
+
+    Proto *target = protoCl->l.p;
+    auto &backup = HookedProtos[target];
+    if (backup.DispatcherRef == LUA_NOREF)
+    {
+        backup.code = target->code;
+        backup.sizecode = target->sizecode;
+        backup.k = target->k;
+        backup.sizek = target->sizek;
+        backup.p = target->p;
+        backup.sizep = target->sizep;
+        backup.lineinfo = target->lineinfo;
+        backup.sizelineinfo = target->sizelineinfo;
+        backup.abslineinfo = target->abslineinfo;
+        backup.linegaplog2 = target->linegaplog2;
+        backup.maxstacksize = target->maxstacksize;
+        backup.numparams = target->numparams;
+        backup.is_vararg = target->is_vararg;
+
+        std::string bytecode =
+            Execution::CompileScript(("local f = debug.info(1, \"f\"); return __lunarium_hookfunction_dispatch(f, ...)"));
+        if (luau_load(L, ("=hookproto"), bytecode.data(), bytecode.size(), 0) != LUA_OK)
+            lua_error(L);
+
+        Closure *loader = clvalue(index2addr(L, -1));
+        Proto *disp = loader->l.p;
+        backup.DispatcherRef = lua_ref(L, -1);
+        lua_pop(L, 1);
+
+        target->code = disp->code;
+        target->sizecode = disp->sizecode;
+        target->k = disp->k;
+        target->sizek = disp->sizek;
+        target->p = disp->p;
+        target->sizep = disp->sizep;
+        target->lineinfo = disp->lineinfo;
+        target->sizelineinfo = disp->sizelineinfo;
+        target->abslineinfo = disp->abslineinfo;
+        target->linegaplog2 = disp->linegaplog2;
+        target->maxstacksize = disp->maxstacksize;
+        target->numparams = disp->numparams;
+        target->is_vararg = disp->is_vararg;
+        task_scheduler::SetProtoCapabilities(target, &MaxCapabilities);
+    }
+
+    if (backup.HookRef != LUA_NOREF)
+    {
+        lua_unref(L, backup.HookRef);
+        backup.HookRef = LUA_NOREF;
+    }
+
+    lua_pushvalue(L, 2);
+    backup.HookRef = lua_ref(L, -1);
+    lua_pop(L, 1);
+    HookProtoRecords[target] = backup.HookRef;
+    return 0;
+}
+
+int isprotohooked(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    Closure *protoCl = to_closure(L, 1);
+    const bool hooked = protoCl && !protoCl->isC && protoCl->l.p && HookedProtos.contains(protoCl->l.p);
+    lua_pushboolean(L, hooked ? 1 : 0);
+    return 1;
+}
+
+int restoreproto(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    Closure *protoCl = to_closure(L, 1);
+    if (!protoCl || protoCl->isC || !protoCl->l.p)
+        luaL_argerror(L, 1, ("Lua proto expected"));
+
+    Proto *target = protoCl->l.p;
+    auto it = HookedProtos.find(target);
+    if (it == HookedProtos.end())
+        luaL_error(L, ("restoreproto: proto is not hooked"));
+
+    const ProtoHookBackup &backup = it->second;
+    target->code = backup.code;
+    target->sizecode = backup.sizecode;
+    target->k = backup.k;
+    target->sizek = backup.sizek;
+    target->p = backup.p;
+    target->sizep = backup.sizep;
+    target->lineinfo = backup.lineinfo;
+    target->sizelineinfo = backup.sizelineinfo;
+    target->abslineinfo = backup.abslineinfo;
+    target->linegaplog2 = backup.linegaplog2;
+    target->maxstacksize = backup.maxstacksize;
+    target->numparams = backup.numparams;
+    target->is_vararg = backup.is_vararg;
+
+    HookProtoRecords.erase(target);
+    if (backup.HookRef != LUA_NOREF)
+        lua_unref(L, backup.HookRef);
+    if (backup.DispatcherRef != LUA_NOREF)
+        lua_unref(L, backup.DispatcherRef);
+    HookedProtos.erase(it);
+    return 0;
+}
+
 void register_lib(lua_State *L)
 {
     funcnameinc = 0;
@@ -29,6 +140,9 @@ void register_lib(lua_State *L)
     Environment->make_global(L, "restorefunction", Closures::restorefunction, funcnameinc++);
     Environment->make_global(L, "restorefunc", Closures::restorefunction, funcnameinc++);
     Environment->make_global(L, "isfunctionhooked", Closures::isfunctionhooked, funcnameinc++);
+    Environment->make_global(L, "hookproto", Closures::hookproto, funcnameinc++);
+    Environment->make_global(L, "restoreproto", Closures::restoreproto, funcnameinc++);
+    Environment->make_global(L, "isprotohooked", Closures::isprotohooked, funcnameinc++);
     Environment->make_global(L, "clonefunction", Closures::clonefunction, funcnameinc++);
     Environment->make_global(L, "iscclosure", Closures::iscclosure, funcnameinc++);
     Environment->make_global(L, "islclosure", Closures::islclosure, funcnameinc++);

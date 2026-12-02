@@ -1,4 +1,4 @@
-﻿#include <RBX/environment/env.hpp>
+#include <RBX/environment/env.hpp>
 #include <RBX/environment/libs/filesystem/filesystem.hpp>
 
 #include <ShlObj.h>
@@ -846,17 +846,9 @@ int dofile(lua_State *L)
     return lua_gettop(L) - base;
 }
 
-int getcustomasset(lua_State *L)
+static int PublishCustomAsset(lua_State *L, const wchar_t *path)
 {
     static std::string randomFolder = GenerateRandomName(10);
-
-    const char *err = nullptr;
-    wchar_t path[MAX_PATH_W] = {};
-    if (!ResolvePath(L, 1, path, MAX_PATH_W, &err))
-        return Err(L, err);
-    DWORD a = GetFileAttributesW(path);
-    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY))
-        return Err(L, ("file does not exist"));
 
     char exePath[MAX_PATH];
     GetModuleFileNameA(nullptr, exePath, MAX_PATH);
@@ -877,6 +869,46 @@ int getcustomasset(lua_State *L)
     return 1;
 }
 
+int getcustomasset(lua_State *L)
+{
+    const char *err = nullptr;
+    wchar_t path[MAX_PATH_W] = {};
+    if (!ResolvePath(L, 1, path, MAX_PATH_W, &err))
+        return Err(L, err);
+    DWORD a = GetFileAttributesW(path);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY))
+        return Err(L, ("file does not exist"));
+
+    return PublishCustomAsset(L, path);
+}
+
+int writecustomasset(lua_State *L)
+{
+    const char *err = nullptr;
+    wchar_t path[MAX_PATH_W] = {};
+    if (!ResolvePath(L, 1, path, MAX_PATH_W, &err))
+        return Err(L, err);
+
+    size_t dataLen = 0;
+    const char *data = luaL_checklstring(L, 2, &dataLen);
+
+    std::error_code ec;
+    auto parent = std::filesystem::path(path).parent_path();
+    if (!parent.empty() && !std::filesystem::exists(parent, ec))
+        std::filesystem::create_directories(parent, ec);
+
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+        return Err(L, ("failed to open file for writing"));
+    if (dataLen > 0)
+        out.write(data, static_cast<std::streamsize>(dataLen));
+    out.close();
+    if (!out)
+        return Err(L, ("failed to write file"));
+
+    return PublishCustomAsset(L, path);
+}
+
 void register_lib(lua_State *L)
 {
     Environment->make_global(L, ("readfile"), Filesystem::readfile, Filesystem::funcnameinc++);
@@ -895,6 +927,7 @@ void register_lib(lua_State *L)
     Environment->make_global(L, ("loadfile"), Filesystem::loadfile, Filesystem::funcnameinc++);
     Environment->make_global(L, ("dofile"), Filesystem::dofile, Filesystem::funcnameinc++);
     Environment->make_global(L, ("getcustomasset"), Filesystem::getcustomasset, Filesystem::funcnameinc++);
+    Environment->make_global(L, ("writecustomasset"), Filesystem::writecustomasset, Filesystem::funcnameinc++);
 
     Environment->make_global(L, ("readfileasync"), Filesystem::readfileasync, Filesystem::funcnameinc++);
     Environment->make_global(L, ("writefileasync"), Filesystem::writefileasync, Filesystem::funcnameinc++);

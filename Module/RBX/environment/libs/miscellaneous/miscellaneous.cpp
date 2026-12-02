@@ -34,6 +34,10 @@
 #include <RBX/environment/libs/script/script.hpp>
 
 #include <RBX/environment/libs/http/http.hpp>
+#include <RBX/environment/libs/closures/closures.hpp>
+#include <RBX/task_scheduler/task_scheduler.hpp>
+#include <lmem.h>
+#include <ltable.h>
 
 #include <RBX/fflags.hpp>
 
@@ -1399,6 +1403,332 @@ int saveinstance(lua_State *L)
 // G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��
 // Registration
 // G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��G��
+static int g_originalEnvRef = LUA_NOREF;
+static global_State *g_originalEnvGlobal = nullptr;
+
+static void ProtectSnapshotValue(lua_State *L, int valIdx, std::unordered_set<LuaTable *> &seenTables)
+{
+    valIdx = lua_absindex(L, valIdx);
+    const int tt = lua_type(L, valIdx);
+    if (tt == LUA_TFUNCTION)
+    {
+        Closure *src = clvalue(luaA_toobject(L, valIdx));
+        Closures::push_clone(L, src);
+        Closure *cloned = clvalue(luaA_toobject(L, -1));
+        if (cloned)
+            Closures::ProtectedClosures.insert(cloned);
+        lua_replace(L, valIdx);
+    }
+    else if (tt == LUA_TTABLE)
+    {
+        LuaTable *origTbl = hvalue(luaA_toobject(L, valIdx));
+        if (!origTbl || seenTables.contains(origTbl))
+            return;
+
+        LuaTable *clonedTbl = luaH_clone(L, origTbl);
+        seenTables.insert(clonedTbl);
+
+        lua_rawcheckstack(L, 4);
+        luaC_threadbarrier(L);
+        sethvalue(L, L->top, clonedTbl);
+        incr_top(L);
+        const int clonedIdx = lua_gettop(L);
+
+        lua_pushnil(L);
+        while (lua_next(L, clonedIdx) != 0)
+        {
+            if (lua_isfunction(L, -1))
+            {
+                Closure *src = clvalue(luaA_toobject(L, -1));
+                Closures::push_clone(L, src);
+                Closure *cloned = clvalue(luaA_toobject(L, -1));
+                if (cloned)
+                    Closures::ProtectedClosures.insert(cloned);
+                lua_remove(L, -2);
+                lua_pushvalue(L, -2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, clonedIdx);
+                lua_pop(L, 1);
+            }
+            else
+            {
+                lua_pop(L, 1);
+            }
+        }
+
+        clonedTbl->readonly = 1;
+        lua_replace(L, valIdx);
+    }
+}
+
+int getoriginalenv(lua_State *L)
+{
+    if (g_originalEnvGlobal != L->global)
+    {
+        g_originalEnvRef = LUA_NOREF;
+        g_originalEnvGlobal = L->global;
+    }
+
+    if (g_originalEnvRef == LUA_NOREF)
+    {
+        lua_State *RobloxState = L->global->mainthread;
+        lua_rawcheckstack(L, 6);
+        luaC_threadbarrier(L);
+        luaC_threadbarrier(RobloxState);
+
+        LuaTable *snap = luaH_clone(L, RobloxState->gt);
+        sethvalue(L, L->top, snap);
+        incr_top(L);
+        const int snapIdx = lua_gettop(L);
+
+        if (Shared::ExploitThread && Shared::ExploitThread->gt)
+        {
+            sethvalue(L, L->top, Shared::ExploitThread->gt);
+            incr_top(L);
+            const int genvIdx = lua_gettop(L);
+
+            lua_pushnil(L);
+            while (lua_next(L, genvIdx) != 0)
+            {
+                lua_pushvalue(L, -2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, snapIdx);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+
+        std::unordered_set<LuaTable *> seenTables;
+        seenTables.insert(snap);
+
+        lua_pushnil(L);
+        while (lua_next(L, snapIdx) != 0)
+        {
+            const int vtt = lua_type(L, -1);
+            if (vtt == LUA_TFUNCTION || vtt == LUA_TTABLE)
+            {
+                const char *keyStr = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+                if (!keyStr || (std::strcmp(keyStr, "_G") != 0 && std::strcmp(keyStr, "shared") != 0))
+                {
+                    ProtectSnapshotValue(L, -1, seenTables);
+                    lua_pushvalue(L, -2);
+                    lua_pushvalue(L, -2);
+                    lua_rawset(L, snapIdx);
+                }
+            }
+            lua_pop(L, 1);
+        }
+
+        snap->readonly = 1;
+        lua_pushvalue(L, snapIdx);
+        g_originalEnvRef = lua_ref(L, -1);
+        lua_pop(L, 2);
+    }
+
+    lua_getref(L, g_originalEnvRef);
+    return 1;
+}
+
+static bool TValueContainsTarget(const TValue *val, const TValue *target)
+{
+    if (!val || !target)
+        return false;
+    if (ttisupval(val))
+        val = upvalue(val)->v;
+    return luaO_rawequalObj(val, target) != 0;
+}
+
+static int FindObjectReferencesImpl(lua_State *L)
+{
+    const TValue *target = luaA_toobject(L, 1);
+    lua_newtable(L);
+    const int resultIdx = lua_gettop(L);
+    LuaTable *resultTable = hvalue(luaA_toobject(L, resultIdx));
+
+    struct RefCtx
+    {
+        lua_State *L;
+        const TValue *target;
+        LuaTable *resultTable;
+        int resultIdx;
+        int outCount;
+    } ctx{L, target, resultTable, resultIdx, 0};
+
+    const size_t oldThreshold = L->global->GCthreshold;
+    L->global->GCthreshold = SIZE_MAX;
+
+    luaM_visitgco(L, &ctx, [](void *rawCtx, lua_Page *, GCObject *obj) -> bool {
+        auto *c = static_cast<RefCtx *>(rawCtx);
+        if (isdead(c->L->global, obj))
+            return false;
+
+        bool matches = false;
+        if (obj->gch.tt == LUA_TTABLE)
+        {
+            LuaTable *t = gco2h(obj);
+            if (t == c->resultTable)
+                return false;
+
+            for (int i = 0; i < t->sizearray && !matches; ++i)
+            {
+                if (TValueContainsTarget(&t->array[i], c->target))
+                    matches = true;
+            }
+            const int nodeCount = sizenode(t);
+            for (int i = 0; i < nodeCount && !matches; ++i)
+            {
+                const LuaNode *n = &t->node[i];
+                if (ttisnil(&n->val))
+                    continue;
+                if (TValueContainsTarget(&n->val, c->target))
+                    matches = true;
+            }
+            if (matches)
+            {
+                lua_rawcheckstack(c->L, 3);
+                luaC_threadbarrier(c->L);
+                lua_pushinteger(c->L, ++c->outCount);
+                sethvalue(c->L, c->L->top, t);
+                incr_top(c->L);
+                lua_rawset(c->L, c->resultIdx);
+            }
+        }
+        else if (obj->gch.tt == LUA_TFUNCTION)
+        {
+            Closure *cl = gco2cl(obj);
+            if (cl->isC)
+            {
+                for (int i = 0; i < cl->nupvalues && !matches; ++i)
+                {
+                    if (TValueContainsTarget(&cl->c.upvals[i], c->target))
+                        matches = true;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < cl->nupvalues && !matches; ++i)
+                {
+                    if (TValueContainsTarget(&cl->l.uprefs[i], c->target))
+                        matches = true;
+                }
+            }
+            if (matches)
+            {
+                lua_rawcheckstack(c->L, 3);
+                luaC_threadbarrier(c->L);
+                lua_pushinteger(c->L, ++c->outCount);
+                setclvalue(c->L, c->L->top, cl);
+                incr_top(c->L);
+                lua_rawset(c->L, c->resultIdx);
+            }
+        }
+        return false;
+    });
+
+    L->global->GCthreshold = oldThreshold;
+    lua_pushvalue(L, resultIdx);
+    return 1;
+}
+
+int getobjectreferences(lua_State *L)
+{
+    luaL_checkany(L, 1);
+    return FindObjectReferencesImpl(L);
+}
+
+int getfunctionreferences(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    return FindObjectReferencesImpl(L);
+}
+
+static void RegisterMessageBoxGlobal(lua_State *L)
+{
+    static const char *const kMessageBoxLua = R"LUA(
+local MessageBox = {}
+MessageBox.Icons = {
+    Error = 0x10,
+    Question = 0x20,
+    Warning = 0x30,
+    Information = 0x40,
+}
+
+function MessageBox.new(options)
+    options = typeof(options) == "table" and options or {}
+    local shouldYield = options.Yield ~= false
+    local duration = typeof(options.Duration) == "number" and options.Duration or nil
+    local callbacks = {}
+    if typeof(options.Callback) == "function" then
+        table.insert(callbacks, options.Callback)
+    end
+
+    local closed = false
+    local doneEvent = Instance.new("BindableEvent")
+    local delayThread = nil
+
+    local function resolve(choice)
+        if closed then
+            return
+        end
+        closed = true
+        if delayThread then
+            pcall(task.cancel, delayThread)
+            delayThread = nil
+        end
+        for _, cb in ipairs(callbacks) do
+            task.spawn(cb, choice)
+        end
+        doneEvent:Fire(choice)
+    end
+
+    local box = {}
+    function box:OnChoice(fn)
+        if typeof(fn) == "function" then
+            table.insert(callbacks, fn)
+        end
+    end
+
+    function box:Show()
+        if closed then
+            return nil
+        end
+        if duration and duration > 0 then
+            delayThread = task.delay(duration, function()
+                resolve("TimedOut")
+            end)
+        end
+        if shouldYield then
+            return doneEvent.Event:Wait()
+        end
+        return nil
+    end
+
+    function box:Close()
+        resolve("ForceClosed")
+    end
+
+    return box
+end
+
+return MessageBox
+)LUA";
+
+    std::string bytecode = Execution::CompileScript(kMessageBoxLua);
+    if (luau_load(L, "=MessageBox", bytecode.data(), bytecode.size(), 0) != LUA_OK)
+    {
+        lua_pop(L, 1);
+        return;
+    }
+    if (Closure *cl = clvalue(luaA_toobject(L, -1)))
+        if (cl && cl->l.p)
+            task_scheduler::SetProtoCapabilities(cl->l.p, &MaxCapabilities);
+
+    if (lua_pcall(L, 0, 1, 0) == LUA_OK)
+        lua_setglobal(L, "MessageBox");
+    else
+        lua_pop(L, 1);
+}
+
 void register_lib(lua_State *L)
 {
     Environment->make_global(L, ("getgenv"), getgenv, Miscellaneous::funcnameinc++);
@@ -1425,5 +1755,37 @@ void register_lib(lua_State *L)
                               {("clearteleportqueue"), ("clear_teleport_queue"), ("clearqueueonteleport")});
     Environment->make_aliases(L, gethui, Miscellaneous::funcnameinc,
                               {("gethui"), ("get_hidden_ui"), ("get_hidden_gui")});
+    Environment->make_global(L, ("getoriginalenv"), getoriginalenv, Miscellaneous::funcnameinc++);
+    lua_getglobal(L, ("getoriginalenv"));
+    if (lua_isfunction(L, -1))
+        Closures::ProtectedClosures.insert(clvalue(luaA_toobject(L, -1)));
+    lua_pop(L, 1);
+
+    if (L->gt && !L->gt->metatable)
+    {
+        lua_rawcheckstack(L, 4);
+        luaC_threadbarrier(L);
+        sethvalue(L, L->top, L->gt);
+        incr_top(L);
+        lua_newtable(L);
+        lua_pushcfunction(
+            L,
+            [](lua_State *LS) -> int {
+                if (lua_type(LS, 2) == LUA_TSTRING && std::strcmp(lua_tostring(LS, 2), ("getoriginalenv")) == 0)
+                    luaL_error(LS, ("getoriginalenv is read-only"));
+                lua_pushvalue(LS, 2);
+                lua_pushvalue(LS, 3);
+                lua_rawset(LS, 1);
+                return 0;
+            },
+            ("genv_newindex"));
+        lua_setfield(L, -2, ("__newindex"));
+        lua_setmetatable(L, -2);
+        lua_pop(L, 1);
+    }
+
+    Environment->make_global(L, ("getobjectreferences"), getobjectreferences, Miscellaneous::funcnameinc++);
+    Environment->make_global(L, ("getfunctionreferences"), getfunctionreferences, Miscellaneous::funcnameinc++);
+    RegisterMessageBoxGlobal(L);
 }
 } // namespace Miscellaneous

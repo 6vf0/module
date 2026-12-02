@@ -26,6 +26,7 @@ int getfilesize(lua_State *L);
 int loadfile(lua_State *L);
 int dofile(lua_State *L);
 int getcustomasset(lua_State *L);
+int writecustomasset(lua_State *L);
 
 // async variants - disk work is moved to the yield worker thread
 int readfileasync(lua_State *L);

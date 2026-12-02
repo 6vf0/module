@@ -67,5 +67,8 @@ int clearteleportqueue(lua_State *L);
 int gethui(lua_State *L);
 int decompile(lua_State *L);
 int saveinstance(lua_State *L);
+int getoriginalenv(lua_State *L);
+int getobjectreferences(lua_State *L);
+int getfunctionreferences(lua_State *L);
 void register_lib(lua_State *L);
 } // namespace Miscellaneous

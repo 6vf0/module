@@ -36,6 +36,10 @@
 #include <RBX/environment/libs/signals/signals.hpp>
 #include <RBX/environment/libs/websocket/websocket.hpp>
 
+static std::mutex g_actorMapMutex;
+static std::unordered_map<global_State *, uintptr_t> g_actorByGlobal;
+static std::unordered_map<global_State *, lua_State *> g_actorMainThread;
+
 // ── signal_safe_read ──────────────────────────────────────────
 static inline bool signal_safe_read(const void *address, void *output, size_t size)
 {
@@ -245,6 +249,7 @@ int run_on_actor(lua_State *L)
     const uintptr_t ScriptContext = task_scheduler::GetScriptContext(Shared::LastDataModel);
     if (!ScriptContext)
         luaL_error(L, "run_on_actor: active ScriptContext is unavailable");
+    const uintptr_t actorPtr = *reinterpret_cast<uintptr_t *>(lua_touserdata(L, 1));
     const int actorRef = lua_ref(L, 1);
     const std::string Code = lua_tostring(L, 2);
 
@@ -266,6 +271,12 @@ int run_on_actor(lua_State *L)
 
     if (!ActorState || !CheckMemory(reinterpret_cast<uintptr_t>(ActorState)) || ActorState->tt != LUA_TTHREAD)
         luaL_error(L, "run_on_actor: Actor has no valid Lua state");
+
+    {
+        std::lock_guard<std::mutex> lock(g_actorMapMutex);
+        g_actorByGlobal[ActorState->global] = actorPtr;
+        g_actorMainThread[ActorState->global] = ActorState;
+    }
 
     auto NL = lua_newthread(ActorState);
     const int threadRef = lua_ref(ActorState, -1);
@@ -637,12 +648,119 @@ int get_comm_channel(lua_State *L)
     return 1;
 }
 
+int getactorthreads(lua_State *L)
+{
+    lua_newtable(L);
+    int idx = 0;
+
+    std::lock_guard<std::mutex> lock(g_actorMapMutex);
+    for (auto it = g_actorMainThread.begin(); it != g_actorMainThread.end();)
+    {
+        lua_State *th = it->second;
+        if (!th || !CheckMemory(reinterpret_cast<uintptr_t>(th)) || th->tt != LUA_TTHREAD || th->global == L->global)
+        {
+            it = g_actorMainThread.erase(it);
+            continue;
+        }
+        lua_rawcheckstack(L, 2);
+        lua_pushinteger(L, ++idx);
+        setthvalue(L, L->top, th);
+        incr_top(L);
+        lua_settable(L, -3);
+        ++it;
+    }
+
+    return 1;
+}
+
+int getactorfromthread(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TTHREAD);
+    lua_State *th = lua_tothread(L, 1);
+    if (!th)
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    uintptr_t actorPtr = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_actorMapMutex);
+        auto it = g_actorByGlobal.find(th->global);
+        if (it != g_actorByGlobal.end())
+            actorPtr = it->second;
+    }
+
+    if (!actorPtr || !CheckMemory(actorPtr))
+    {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    Roblox::InstanceBridge::UintPtr(L, actorPtr);
+    return 1;
+}
+
+int runonthread(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TTHREAD);
+    lua_State *targetL = lua_tothread(L, 1);
+    size_t codeLen = 0;
+    const char *code = luaL_checklstring(L, 2, &codeLen);
+
+    if (!targetL || !CheckMemory(reinterpret_cast<uintptr_t>(targetL)) || targetL->tt != LUA_TTHREAD)
+        luaL_argerror(L, 1, "invalid thread");
+
+    std::string bytecode = Execution::CompileScript(std::string(code, codeLen));
+    const uint8_t oldStatus = targetL->status;
+    const int targetTop = lua_gettop(targetL);
+    const int extraArgs = lua_gettop(L) - 2;
+
+    targetL->status = 0;
+    if (luau_load(targetL, "@runonthread", bytecode.data(), bytecode.size(), 0) != LUA_OK)
+    {
+        const char *err = lua_tostring(targetL, -1);
+        std::string msg = err ? err : "failed to load script";
+        lua_settop(targetL, targetTop);
+        targetL->status = oldStatus;
+        luaL_error(L, "%s", msg.c_str());
+    }
+
+    if (Closure *cl = clvalue(luaA_toobject(targetL, -1)))
+        if (cl && cl->l.p)
+            task_scheduler::SetProtoCapabilities(cl->l.p, &MaxCapabilities);
+
+    for (int i = 3; i <= 2 + extraArgs; ++i)
+    {
+        lua_pushvalue(L, i);
+        lua_xmove(L, targetL, 1);
+    }
+
+    const int status = lua_pcall(targetL, extraArgs, 0, 0);
+    if (status != LUA_OK)
+    {
+        const char *err = lua_tostring(targetL, -1);
+        std::string msg = err ? err : "runonthread execution failed";
+        lua_settop(targetL, targetTop);
+        targetL->status = oldStatus;
+        luaL_error(L, "%s", msg.c_str());
+    }
+
+    lua_settop(targetL, targetTop);
+    targetL->status = oldStatus;
+    return 0;
+}
+
 // ═══════════════════════════════════════════════════════════
 //  register_lib
 // ═══════════════════════════════════════════════════════════
 void register_lib(lua_State *L)
 {
     Environment->make_global(L, "getactors", Actor::getactors, funcnameinc++);
+    Environment->make_global(L, "getactorthreads", Actor::getactorthreads, funcnameinc++);
+    Environment->make_global(L, "getactorfromthread", Actor::getactorfromthread, funcnameinc++);
+    Environment->make_global(L, "runonthread", Actor::runonthread, funcnameinc++);
+    Environment->make_global(L, "run_on_thread", Actor::runonthread, funcnameinc++);
     Environment->make_global(L, "isparallel", Actor::isparallel, funcnameinc++);
     Environment->make_global(L, "checkparallel", Actor::isparallel, funcnameinc++);
     Environment->make_global(L, "run_on_actor", Actor::run_on_actor, funcnameinc++);

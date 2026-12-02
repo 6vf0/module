@@ -65,6 +65,25 @@ inline std::unordered_map<Closure *, HookRecord> HookRecords;
 // stable key: any closure running that Proto (including clones) resolves
 // to the same hook record without asking debug.info for the function.
 inline std::unordered_map<Proto *, int> HookProtoRecords;
+struct ProtoHookBackup
+{
+    int HookRef = LUA_NOREF;
+    int DispatcherRef = LUA_NOREF;
+    Instruction *code = nullptr;
+    int sizecode = 0;
+    TValue *k = nullptr;
+    int sizek = 0;
+    Proto **p = nullptr;
+    int sizep = 0;
+    uint8_t *lineinfo = nullptr;
+    int sizelineinfo = 0;
+    int *abslineinfo = nullptr;
+    int linegaplog2 = 0;
+    uint8_t maxstacksize = 0;
+    uint8_t numparams = 0;
+    uint8_t is_vararg = 0;
+};
+inline std::unordered_map<Proto *, ProtoHookBackup> HookedProtos;
 inline std::unordered_map<Closure *, NewCClosureRecord> NewCClosureRefs;
 inline std::unordered_set<Closure *> WrappedClosures;
 inline int LuaHookDispatcherRef = LUA_NOREF;
@@ -123,11 +142,13 @@ inline std::unordered_map<Closure *, int> HiddenClosureRefs;
 // by HideClosure. UnhideClosure restores it.
 inline std::unordered_map<Closure *, void *> HiddenClosureOrigEnvs;
 inline std::unordered_set<Closure *> HardenedErrorFrames;
+inline std::unordered_set<Closure *> ProtectedClosures;
 
 inline void ResetLibraryState()
 {
     HookRecords.clear();
     HookProtoRecords.clear();
+    HookedProtos.clear();
     NewCClosureRefs.clear();
     WrappedClosures.clear();
     LuaHookDispatcherRef = LUA_NOREF;
@@ -141,6 +162,7 @@ inline void ResetLibraryState()
     HiddenClosureRefs.clear();
     HiddenClosureOrigEnvs.clear();
     HardenedErrorFrames.clear();
+    ProtectedClosures.clear();
 }
 
 inline void HideClosure(lua_State *L, Closure *cl)
@@ -789,6 +811,8 @@ static int hookfunction(lua_State *L, int targetIndex, int hookIndex)
 {
     Closure *target = to_closure(L, targetIndex);
     Closure *hook = to_closure(L, hookIndex);
+    if (ProtectedClosures.contains(target))
+        luaL_error(L, ("hookfunction: target is protected"));
     LOGF("sUNCTrace", "hookfunction enter L=%p target=%p(isC=%d) hook=%p(isC=%d)", L, target, target ? target->isC : -1, hook, hook ? hook->isC : -1);
 
     HookRecord &record = HookRecords[target];
@@ -2736,6 +2760,10 @@ inline int newlclosure(lua_State *L)
     lua_call(L, 1, 1);
     return 1;
 }
+
+int hookproto(lua_State *L);
+int restoreproto(lua_State *L);
+int isprotohooked(lua_State *L);
 
 void register_lib(lua_State *L);
 } // namespace Closures

@@ -16,6 +16,9 @@ static int funcnameinc = 0;
 int run_on_actor(lua_State *L);
 int isparallel(lua_State *L);
 int getactors(lua_State *L);
+int getactorthreads(lua_State *L);
+int getactorfromthread(lua_State *L);
+int runonthread(lua_State *L);
 int create_comm_channel(lua_State *L);
 int get_comm_channel(lua_State *L);
 
