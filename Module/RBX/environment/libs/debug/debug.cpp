@@ -406,6 +406,8 @@ namespace Debug{
             i++) {
                 Proto* proto = p->p[i];
                 Proto* cloned = clone_proto(L, proto);
+                if (cloned)
+                    Closures::ClonedProtoOrigins[cloned] = proto;
                 Closure* pcl = luaF_newLclosure(L, proto->nups, Func->env, cloned ? cloned : proto);
                 luaC_threadbarrier(L);
                 setclvalue(L, L->top, pcl);
@@ -475,6 +477,7 @@ namespace Debug{
         if (!active)        {
             Proto* clonedProto = clone_proto(L, wantedProto);
             if (!clonedProto)                luaL_error(L, ("failed to clone proto"));
+            Closures::ClonedProtoOrigins[clonedProto] = wantedProto;
             luaD_checkstack(L, 1);
             Closure* result = luaF_newLclosure(                L,                parentClosure->nupvalues,                L->gt,                clonedProto            );
             if (!result)                luaL_error(L, ("failed to create proto closure"));

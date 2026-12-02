@@ -71,6 +71,10 @@ struct ProtoHookBackup
     int DispatcherRef = LUA_NOREF;
     Instruction *code = nullptr;
     int sizecode = 0;
+    const Instruction *codeentry = nullptr;
+    void *execdata = nullptr;
+    uintptr_t exectarget = 0;
+    uint8_t execflags = 0;
     TValue *k = nullptr;
     int sizek = 0;
     Proto **p = nullptr;
@@ -84,6 +88,7 @@ struct ProtoHookBackup
     uint8_t is_vararg = 0;
 };
 inline std::unordered_map<Proto *, ProtoHookBackup> HookedProtos;
+inline std::unordered_map<Proto *, Proto *> ClonedProtoOrigins;
 inline std::unordered_map<Closure *, NewCClosureRecord> NewCClosureRefs;
 inline std::unordered_set<Closure *> WrappedClosures;
 inline int LuaHookDispatcherRef = LUA_NOREF;
@@ -149,6 +154,7 @@ inline void ResetLibraryState()
     HookRecords.clear();
     HookProtoRecords.clear();
     HookedProtos.clear();
+    ClonedProtoOrigins.clear();
     NewCClosureRefs.clear();
     WrappedClosures.clear();
     LuaHookDispatcherRef = LUA_NOREF;

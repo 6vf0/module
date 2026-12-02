@@ -1498,6 +1498,15 @@ int getoriginalenv(lua_State *L)
             lua_pop(L, 1);
         }
 
+        lua_getglobal(L, ("getoriginalenv"));
+        if (!lua_isnil(L, -1))
+        {
+            lua_pushstring(L, ("getoriginalenv"));
+            lua_pushvalue(L, -2);
+            lua_rawset(L, snapIdx);
+        }
+        lua_pop(L, 1);
+
         std::unordered_set<LuaTable *> seenTables;
         seenTables.insert(snap);
 
@@ -1760,29 +1769,6 @@ void register_lib(lua_State *L)
     if (lua_isfunction(L, -1))
         Closures::ProtectedClosures.insert(clvalue(luaA_toobject(L, -1)));
     lua_pop(L, 1);
-
-    if (L->gt && !L->gt->metatable)
-    {
-        lua_rawcheckstack(L, 4);
-        luaC_threadbarrier(L);
-        sethvalue(L, L->top, L->gt);
-        incr_top(L);
-        lua_newtable(L);
-        lua_pushcfunction(
-            L,
-            [](lua_State *LS) -> int {
-                if (lua_type(LS, 2) == LUA_TSTRING && std::strcmp(lua_tostring(LS, 2), ("getoriginalenv")) == 0)
-                    luaL_error(LS, ("getoriginalenv is read-only"));
-                lua_pushvalue(LS, 2);
-                lua_pushvalue(LS, 3);
-                lua_rawset(LS, 1);
-                return 0;
-            },
-            ("genv_newindex"));
-        lua_setfield(L, -2, ("__newindex"));
-        lua_setmetatable(L, -2);
-        lua_pop(L, 1);
-    }
 
     Environment->make_global(L, ("getobjectreferences"), getobjectreferences, Miscellaneous::funcnameinc++);
     Environment->make_global(L, ("getfunctionreferences"), getfunctionreferences, Miscellaneous::funcnameinc++);

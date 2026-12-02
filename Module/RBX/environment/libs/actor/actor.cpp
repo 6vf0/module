@@ -37,7 +37,7 @@
 #include <RBX/environment/libs/websocket/websocket.hpp>
 
 static std::mutex g_actorMapMutex;
-static std::unordered_map<global_State *, uintptr_t> g_actorByGlobal;
+static std::unordered_map<global_State *, int> g_actorRefByGlobal;
 static std::unordered_map<global_State *, lua_State *> g_actorMainThread;
 
 // ── signal_safe_read ──────────────────────────────────────────
@@ -249,7 +249,7 @@ int run_on_actor(lua_State *L)
     const uintptr_t ScriptContext = task_scheduler::GetScriptContext(Shared::LastDataModel);
     if (!ScriptContext)
         luaL_error(L, "run_on_actor: active ScriptContext is unavailable");
-    const uintptr_t actorPtr = *reinterpret_cast<uintptr_t *>(lua_touserdata(L, 1));
+    void *actorUd = lua_touserdata(L, 1);
     const int actorRef = lua_ref(L, 1);
     const std::string Code = lua_tostring(L, 2);
 
@@ -273,8 +273,15 @@ int run_on_actor(lua_State *L)
         luaL_error(L, "run_on_actor: Actor has no valid Lua state");
 
     {
+        Roblox::Void2(ActorState, actorUd);
+        const int actorStateRef = lua_ref(ActorState, -1);
+        lua_pop(ActorState, 1);
+
         std::lock_guard<std::mutex> lock(g_actorMapMutex);
-        g_actorByGlobal[ActorState->global] = actorPtr;
+        auto oldIt = g_actorRefByGlobal.find(ActorState->global);
+        if (oldIt != g_actorRefByGlobal.end() && oldIt->second != LUA_NOREF)
+            lua_unref(ActorState, oldIt->second);
+        g_actorRefByGlobal[ActorState->global] = actorStateRef;
         g_actorMainThread[ActorState->global] = ActorState;
     }
 
@@ -307,12 +314,7 @@ int run_on_actor(lua_State *L)
     Miscellaneous::register_lib(NL);
     Regex::register_lib(NL);
     FileDialog::register_lib(NL);
-
-    // Register comm channel functions on actor thread
-    Environment->make_global(NL, "get_comm_channel", Actor::get_comm_channel, 0);
-    Environment->make_global(NL, "getcommchannel", Actor::get_comm_channel, 0);
-    Environment->make_global(NL, "create_comm_channel", Actor::create_comm_channel, 0);
-    Environment->make_global(NL, "createcommchannel", Actor::create_comm_channel, 0);
+    Actor::register_lib(NL);
 
     // Inject isparallel Lua wrapper (overrides C-level with coroutine-aware version)
     // The loaded code must run in Roblox's VM, which decodes client opcodes.
@@ -677,27 +679,43 @@ int getactorfromthread(lua_State *L)
 {
     luaL_checktype(L, 1, LUA_TTHREAD);
     lua_State *th = lua_tothread(L, 1);
-    if (!th)
+    if (!th || !CheckMemory(reinterpret_cast<uintptr_t>(th)) || th->tt != LUA_TTHREAD)
     {
         lua_pushnil(L);
         return 1;
     }
 
-    uintptr_t actorPtr = 0;
+    int actorRef = LUA_NOREF;
+    lua_State *actorState = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_actorMapMutex);
-        auto it = g_actorByGlobal.find(th->global);
-        if (it != g_actorByGlobal.end())
-            actorPtr = it->second;
+        auto refIt = g_actorRefByGlobal.find(th->global);
+        if (refIt != g_actorRefByGlobal.end())
+            actorRef = refIt->second;
+        auto thIt = g_actorMainThread.find(th->global);
+        if (thIt != g_actorMainThread.end())
+            actorState = thIt->second;
     }
 
-    if (!actorPtr || !CheckMemory(actorPtr))
+    if (actorRef == LUA_NOREF || !actorState || !CheckMemory(reinterpret_cast<uintptr_t>(actorState)))
     {
         lua_pushnil(L);
         return 1;
     }
 
-    Roblox::InstanceBridge::UintPtr(L, actorPtr);
+    if (L->global == th->global)
+    {
+        lua_getref(L, actorRef);
+        return 1;
+    }
+
+    lua_getref(actorState, actorRef);
+    void *ud = lua_touserdata(actorState, -1);
+    if (ud)
+        Roblox::Void2(L, ud);
+    else
+        lua_pushnil(L);
+    lua_pop(actorState, 1);
     return 1;
 }
 
@@ -758,7 +776,7 @@ void register_lib(lua_State *L)
 {
     Environment->make_global(L, "getactors", Actor::getactors, funcnameinc++);
     Environment->make_global(L, "getactorthreads", Actor::getactorthreads, funcnameinc++);
-    Environment->make_global(L, "getactorfromthread", Actor::getactorfromthread, funcnameinc++);
+    // Environment->make_global(L, "getactorfromthread", Actor::getactorfromthread, funcnameinc++);
     Environment->make_global(L, "runonthread", Actor::runonthread, funcnameinc++);
     Environment->make_global(L, "run_on_thread", Actor::runonthread, funcnameinc++);
     Environment->make_global(L, "isparallel", Actor::isparallel, funcnameinc++);

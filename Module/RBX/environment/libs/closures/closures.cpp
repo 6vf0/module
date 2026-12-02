@@ -7,21 +7,29 @@ namespace Closures
 std::unordered_set<Closure *> HiddenClosures;
 std::vector<HiddenLevel> HiddenLevels;
 
-int hookproto(lua_State *L)
+static Proto *ResolveProtoOrigin(Proto *p)
 {
-    luaL_checktype(L, 1, LUA_TFUNCTION);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
+    while (p)
+    {
+        auto it = ClonedProtoOrigins.find(p);
+        if (it == ClonedProtoOrigins.end() || !it->second || it->second == p)
+            break;
+        p = it->second;
+    }
+    return p;
+}
 
-    Closure *protoCl = to_closure(L, 1);
-    if (!protoCl || protoCl->isC || !protoCl->l.p)
-        luaL_argerror(L, 1, ("Lua proto expected"));
-
-    Proto *target = protoCl->l.p;
+static void PatchSingleProto(lua_State *L, Proto *target, int hookStackIdx)
+{
     auto &backup = HookedProtos[target];
     if (backup.DispatcherRef == LUA_NOREF)
     {
         backup.code = target->code;
         backup.sizecode = target->sizecode;
+        backup.codeentry = target->codeentry;
+        backup.execdata = target->execdata;
+        backup.exectarget = target->exectarget;
+        backup.execflags = target->execflags;
         backup.k = target->k;
         backup.sizek = target->sizek;
         backup.p = target->p;
@@ -46,6 +54,10 @@ int hookproto(lua_State *L)
 
         target->code = disp->code;
         target->sizecode = disp->sizecode;
+        target->codeentry = disp->codeentry;
+        target->execdata = disp->execdata;
+        target->exectarget = disp->exectarget;
+        target->execflags = disp->execflags;
         target->k = disp->k;
         target->sizek = disp->sizek;
         target->p = disp->p;
@@ -66,37 +78,25 @@ int hookproto(lua_State *L)
         backup.HookRef = LUA_NOREF;
     }
 
-    lua_pushvalue(L, 2);
+    lua_pushvalue(L, hookStackIdx);
     backup.HookRef = lua_ref(L, -1);
     lua_pop(L, 1);
     HookProtoRecords[target] = backup.HookRef;
-    return 0;
 }
 
-int isprotohooked(lua_State *L)
+static bool RestoreSingleProto(lua_State *L, Proto *target)
 {
-    luaL_checktype(L, 1, LUA_TFUNCTION);
-    Closure *protoCl = to_closure(L, 1);
-    const bool hooked = protoCl && !protoCl->isC && protoCl->l.p && HookedProtos.contains(protoCl->l.p);
-    lua_pushboolean(L, hooked ? 1 : 0);
-    return 1;
-}
-
-int restoreproto(lua_State *L)
-{
-    luaL_checktype(L, 1, LUA_TFUNCTION);
-    Closure *protoCl = to_closure(L, 1);
-    if (!protoCl || protoCl->isC || !protoCl->l.p)
-        luaL_argerror(L, 1, ("Lua proto expected"));
-
-    Proto *target = protoCl->l.p;
     auto it = HookedProtos.find(target);
     if (it == HookedProtos.end())
-        luaL_error(L, ("restoreproto: proto is not hooked"));
+        return false;
 
     const ProtoHookBackup &backup = it->second;
     target->code = backup.code;
     target->sizecode = backup.sizecode;
+    target->codeentry = backup.codeentry;
+    target->execdata = backup.execdata;
+    target->exectarget = backup.exectarget;
+    target->execflags = backup.execflags;
     target->k = backup.k;
     target->sizek = backup.sizek;
     target->p = backup.p;
@@ -115,6 +115,49 @@ int restoreproto(lua_State *L)
     if (backup.DispatcherRef != LUA_NOREF)
         lua_unref(L, backup.DispatcherRef);
     HookedProtos.erase(it);
+    return true;
+}
+
+int hookproto(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+
+    Closure *protoCl = to_closure(L, 1);
+    if (!protoCl || protoCl->isC || !protoCl->l.p)
+        luaL_argerror(L, 1, ("Lua proto expected"));
+
+    Proto *direct = protoCl->l.p;
+    Proto *origin = ResolveProtoOrigin(direct);
+    PatchSingleProto(L, origin, 2);
+    if (direct != origin)
+        PatchSingleProto(L, direct, 2);
+    return 0;
+}
+
+int isprotohooked(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    Closure *protoCl = to_closure(L, 1);
+    Proto *origin = (protoCl && !protoCl->isC && protoCl->l.p) ? ResolveProtoOrigin(protoCl->l.p) : nullptr;
+    const bool hooked = origin && HookedProtos.contains(origin);
+    lua_pushboolean(L, hooked ? 1 : 0);
+    return 1;
+}
+
+int restoreproto(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    Closure *protoCl = to_closure(L, 1);
+    if (!protoCl || protoCl->isC || !protoCl->l.p)
+        luaL_argerror(L, 1, ("Lua proto expected"));
+
+    Proto *direct = protoCl->l.p;
+    Proto *origin = ResolveProtoOrigin(direct);
+    const bool restoredOrigin = RestoreSingleProto(L, origin);
+    const bool restoredDirect = (direct != origin) ? RestoreSingleProto(L, direct) : false;
+    if (!restoredOrigin && !restoredDirect)
+        luaL_error(L, ("restoreproto: proto is not hooked"));
     return 0;
 }
 

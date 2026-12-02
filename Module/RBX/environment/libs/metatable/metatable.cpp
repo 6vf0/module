@@ -209,7 +209,10 @@ inline int hookmetamethod(lua_State *L)
         mt->readonly = false;
 
         Closure *hookClosure = clvalue(luaA_toobject(L, 3));
-        const bool isRestore = (target == hookClosure) || (hookClosure->isC && hookClosure->c.f == NamecallWrapperCall);
+        const bool isRestore = (target == hookClosure) ||
+                               (hookClosure->isC && hookClosure->c.f == NamecallWrapperCall) ||
+                               (target->isC && target->c.f == NamecallWrapperCall && target->nupvalues >= 2 &&
+                                ttisfunction(&target->c.upvals[1]) && clvalue(&target->c.upvals[1]) == hookClosure);
 
         Closures::ensure_debug_info_hook(L);
         if (isRestore)

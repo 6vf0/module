@@ -706,6 +706,7 @@ void EnvironmentAPI::initalizeEnvironment(lua_State *L)
     module::core::environment::Metatable::register_lib(LuaState);
     module::core::environment::Filesystem::register_lib(LuaState);
     module::core::environment::Miscellaneous::register_lib(LuaState);
+    LOGF("Environment", "initalizeEnvironment: Miscellaneous done");
     module::core::environment::Regex::register_lib(LuaState);
     module::core::environment::FileDialog::register_lib(LuaState);
     module::core::environment::Bit::register_lib(LuaState);
@@ -721,6 +722,7 @@ void EnvironmentAPI::initalizeEnvironment(lua_State *L)
         initialize_hooks(LuaState);
     else
         LOGF("Environment", "initialize_hooks skipped (stage %d)", Shared::InitStage);
+    LOGF("Environment", "initalizeEnvironment: hooks done");
     lua_pushvalue(L, LUA_GLOBALSINDEX);
     lua_setglobal(L, ("_G"));
     lua_newtable(L);
@@ -1286,6 +1288,7 @@ end)
     end
 end))LUA";
     RegisterSnakeCaseAliases(L);
+    LOGF("Environment", "initalizeEnvironment: aliases done");
     task_scheduler::RequestExecution(inputScript);
     task_scheduler::RequestExecution(loadedModulesScript);
     task_scheduler::RequestExecution(signal);
