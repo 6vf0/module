@@ -1,0 +1,74 @@
+{
+  "passed_checks": 186,
+  "failed_checks": [
+    {
+      "name": "createcommchannel",
+      "reason": "attempt to call missing method 'Once' of table"
+    },
+    {
+      "name": "getcommchannel",
+      "reason": "attempt to call missing method 'Once' of table"
+    },
+    {
+      "name": "getgenv",
+      "reason": "attempt to modify a readonly table"
+    },
+    {
+      "name": "getoriginalenv",
+      "reason": "attempt to modify a readonly table"
+    },
+    {
+      "name": "getrenv",
+      "reason": "attempt to modify a readonly table"
+    },
+    {
+      "name": "mouse1click",
+      "reason": "the input wasn't detected"
+    },
+    {
+      "name": "mouse1press",
+      "reason": "the input wasn't detected"
+    },
+    {
+      "name": "mouse1release",
+      "reason": "the input was never held down, so it can't be released"
+    },
+    {
+      "name": "mouse2click",
+      "reason": "the input wasn't detected"
+    },
+    {
+      "name": "mouse2press",
+      "reason": "the input wasn't detected"
+    },
+    {
+      "name": "mouse2release",
+      "reason": "the input was never held down, so it can't be released"
+    },
+    {
+      "name": "mousemoveabs",
+      "reason": "the mouse went to 845, 719 then 845, 719, which doesn't match moving to 915, 483 then 996, 577"
+    },
+    {
+      "name": "mousemoverel",
+      "reason": "the mouse moved by 0, 0 then 0, 0, but moving by 25 then 50 should go the same way twice as far"
+    },
+    {
+      "name": "security",
+      "reason": "files outside the workspace stay hidden: attempt to modify a readonly table"
+    },
+    {
+      "name": "security",
+      "reason": "scripts can't write programs: attempt to modify a readonly table"
+    }
+  ],
+  "percent": 91,
+  "total": 214,
+  "skipped": 4,
+  "missing": 2,
+  "finished": true,
+  "status": "completed",
+  "run_id": "auto-debunc-20261203T153832Z-r1",
+  "place_id": 90441122676618,
+  "player_log": "C:\\Users\\ezan\\AppData\\Local\\Roblox\\logs\\0.749.0.7491426_20261203T083840Z_Player_2A256_last.log"
+}

@@ -388,15 +388,78 @@ int getthreadidentity(lua_State *L)
     lua_pushinteger(L, L->userdata->Identity);
     return 1;
 }
+static int g_genvProxyRef = LUA_NOREF;
+static global_State *g_genvProxyGlobal = nullptr;
+static LuaTable *g_genvProxyGt = nullptr;
+
 int getgenv(lua_State *L)
 {
     lua_State *Owner = Shared::ExploitThread;
     if (Owner && Owner->gt && Owner->global == L->global)
     {
-        lua_rawcheckstack(L, 1);
-        luaC_threadbarrier(L);
-        sethvalue(L, L->top, Owner->gt);
-        incr_top(L);
+        if (g_genvProxyGlobal != L->global || g_genvProxyGt != Owner->gt)
+        {
+            g_genvProxyRef = LUA_NOREF;
+            g_genvProxyGlobal = L->global;
+            g_genvProxyGt = Owner->gt;
+        }
+
+        if (g_genvProxyRef == LUA_NOREF)
+        {
+            lua_rawcheckstack(L, 6);
+            luaC_threadbarrier(L);
+
+            lua_newtable(L);
+            const int proxyIdx = lua_gettop(L);
+
+            lua_newtable(L);
+            const int mtIdx = lua_gettop(L);
+
+            sethvalue(L, L->top, Owner->gt);
+            incr_top(L);
+            const int gtIdx = lua_gettop(L);
+
+            lua_pushstring(L, "__index");
+            lua_pushvalue(L, gtIdx);
+            lua_rawset(L, mtIdx);
+
+            lua_pushstring(L, "__newindex");
+            lua_pushvalue(L, gtIdx);
+            lua_pushcclosure(
+                L,
+                [](lua_State *LS) -> int {
+                    if (lua_type(LS, 2) == LUA_TSTRING &&
+                        std::strcmp(lua_tostring(LS, 2), "getoriginalenv") == 0)
+                        luaL_error(LS, "getoriginalenv is read-only");
+                    lua_pushvalue(LS, 2);
+                    lua_pushvalue(LS, 3);
+                    lua_settable(LS, lua_upvalueindex(1));
+                    return 0;
+                },
+                "genv_proxy_newindex", 1);
+            lua_rawset(L, mtIdx);
+
+            lua_pushstring(L, "__iter");
+            lua_pushvalue(L, gtIdx);
+            lua_pushcclosure(
+                L,
+                [](lua_State *LS) -> int {
+                    lua_getglobal(LS, "next");
+                    lua_pushvalue(LS, lua_upvalueindex(1));
+                    lua_pushnil(LS);
+                    return 3;
+                },
+                "genv_proxy_iter", 1);
+            lua_rawset(L, mtIdx);
+
+            lua_pop(L, 1);
+            lua_setmetatable(L, proxyIdx);
+
+            g_genvProxyRef = lua_ref(L, -1);
+            lua_pop(L, 1);
+        }
+
+        lua_getref(L, g_genvProxyRef);
         return 1;
     }
 

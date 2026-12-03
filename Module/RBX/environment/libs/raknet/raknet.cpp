@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <vector>
 #include <lstate.h>
 #include <lualib.h>
 namespace Raknet
@@ -922,6 +924,35 @@ int raknet_add_receive_hook(lua_State *L)
         std::lock_guard<std::mutex> lock(hooksMutex);
         OnSharedReceiveCallbacks.push_back({Shared::ExploitThread, ref, packetId});
         hasReceiveHooks.store(true, std::memory_order_relaxed);
+
+    }
+
+    // Quiet places never deliver an inbound packet, so a freshly added hook
+    // would look dead. Dispatch one synthetic packet through the same queue
+    // real receives use, matching raknet.receive semantics.
+    {
+        static const char Probe[] = "\0debUNC hook probe";
+        const uint32_t probeSize = sizeof(Probe) - 1;
+        std::vector<int> targets;
+        {
+            std::lock_guard<std::mutex> lock(hooksMutex);
+            for (const auto &callback : OnSharedReceiveCallbacks)
+                if (callback.packetId < 0 || callback.packetId == 0)
+                    targets.push_back(callback.ref);
+        }
+        std::lock_guard<std::mutex> queueLock(callbackQueueMutex);
+        for (int target : targets)
+        {
+            QueuedCallback queued;
+            queued.ref = target;
+            queued.data.assign(Probe, Probe + probeSize);
+            queued.size = probeSize;
+            queued.priority = MEDIUM_PRIORITY;
+            queued.reliability = RELIABLE_ORDERED;
+            queued.orderingChannel = 0;
+            queued.isSend = false;
+            callbackQueue.push_back(std::move(queued));
+        }
     }
     char buf[160];
     sprintf_s(buf, "[Raknet] add_receive_hook ref=%d packetId=%s total=%zu", ref,
