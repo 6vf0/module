@@ -1,5 +1,6 @@
 #include <RBX/environment/env.hpp>
 #include <RBX/environment/libs/script/script.hpp>
+#include <RBX/environment/libs/oth/oth.hpp>
 
 #include <Luau/Bytecode.h>
 #include <Luau/Compiler.h>
@@ -908,6 +909,11 @@ int checkcaller(lua_State *L)
     static int _c = 0;
     if (++_c <= 3 || (_c % 1000) == 0)
         LOGF("sUNCTrace", "checkcaller #%d L=%p", _c, L);
+    if (Oth::g_trampolineGameThread.load(std::memory_order_acquire) > 0)
+    {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     if (Shared::ExploitThread && L == Shared::ExploitThread)
     {
         lua_pushboolean(L, true);

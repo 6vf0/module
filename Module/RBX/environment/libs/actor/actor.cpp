@@ -37,7 +37,7 @@
 #include <RBX/environment/libs/websocket/websocket.hpp>
 
 static std::mutex g_actorMapMutex;
-static std::unordered_map<global_State *, int> g_actorRefByGlobal;
+static std::unordered_map<global_State *, uintptr_t> g_actorPtrByGlobal;
 static std::unordered_map<global_State *, lua_State *> g_actorMainThread;
 
 // ── signal_safe_read ──────────────────────────────────────────
@@ -250,6 +250,7 @@ int run_on_actor(lua_State *L)
     if (!ScriptContext)
         luaL_error(L, "run_on_actor: active ScriptContext is unavailable");
     void *actorUd = lua_touserdata(L, 1);
+    const uintptr_t actorPtr = *reinterpret_cast<uintptr_t *>(actorUd);
     const int actorRef = lua_ref(L, 1);
     const std::string Code = lua_tostring(L, 2);
 
@@ -273,21 +274,16 @@ int run_on_actor(lua_State *L)
         luaL_error(L, "run_on_actor: Actor has no valid Lua state");
 
     {
-        Roblox::Void2(ActorState, actorUd);
-        const int actorStateRef = lua_ref(ActorState, -1);
-        lua_pop(ActorState, 1);
-
         std::lock_guard<std::mutex> lock(g_actorMapMutex);
-        auto oldIt = g_actorRefByGlobal.find(ActorState->global);
-        if (oldIt != g_actorRefByGlobal.end() && oldIt->second != LUA_NOREF)
-            lua_unref(ActorState, oldIt->second);
-        g_actorRefByGlobal[ActorState->global] = actorStateRef;
+        g_actorPtrByGlobal[ActorState->global] = actorPtr;
         g_actorMainThread[ActorState->global] = ActorState;
     }
 
     auto NL = lua_newthread(ActorState);
     const int threadRef = lua_ref(ActorState, -1);
     lua_pop(ActorState, 1);
+    Roblox::Void2(NL, actorUd);
+    lua_pop(NL, 1);
     task_scheduler::SetThreadCapabilities(NL, 8, MaxCapabilities);
     luaL_sandboxthread(NL);
     lua_settop(NL, 0);
@@ -678,44 +674,39 @@ int getactorthreads(lua_State *L)
 int getactorfromthread(lua_State *L)
 {
     luaL_checktype(L, 1, LUA_TTHREAD);
-    lua_State *th = lua_tothread(L, 1);
-    if (!th || !CheckMemory(reinterpret_cast<uintptr_t>(th)) || th->tt != LUA_TTHREAD)
+    lua_State *thread = lua_tothread(L, 1);
+    if (!thread || !CheckMemory(reinterpret_cast<uintptr_t>(thread)) || thread->tt != LUA_TTHREAD)
     {
         lua_pushnil(L);
         return 1;
     }
 
-    int actorRef = LUA_NOREF;
-    lua_State *actorState = nullptr;
+    uintptr_t actorPtr = 0;
     {
         std::lock_guard<std::mutex> lock(g_actorMapMutex);
-        auto refIt = g_actorRefByGlobal.find(th->global);
-        if (refIt != g_actorRefByGlobal.end())
-            actorRef = refIt->second;
-        auto thIt = g_actorMainThread.find(th->global);
-        if (thIt != g_actorMainThread.end())
-            actorState = thIt->second;
+        auto it = g_actorPtrByGlobal.find(thread->global);
+        if (it != g_actorPtrByGlobal.end())
+            actorPtr = it->second;
     }
 
-    if (actorRef == LUA_NOREF || !actorState || !CheckMemory(reinterpret_cast<uintptr_t>(actorState)))
+    if (!actorPtr || !CheckMemory(actorPtr))
     {
         lua_pushnil(L);
         return 1;
     }
 
-    if (L->global == th->global)
+    lua_pushlightuserdata(L, reinterpret_cast<void *>(Roblox::PushInstance));
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if (!lua_istable(L, -1))
     {
-        lua_getref(L, actorRef);
+        lua_pop(L, 1);
+        lua_pushnil(L);
         return 1;
     }
 
-    lua_getref(actorState, actorRef);
-    void *ud = lua_touserdata(actorState, -1);
-    if (ud)
-        Roblox::Void2(L, ud);
-    else
-        lua_pushnil(L);
-    lua_pop(actorState, 1);
+    lua_pushlightuserdata(L, reinterpret_cast<void *>(actorPtr));
+    lua_rawget(L, -2);
+    lua_remove(L, -2);
     return 1;
 }
 
@@ -776,7 +767,7 @@ void register_lib(lua_State *L)
 {
     Environment->make_global(L, "getactors", Actor::getactors, funcnameinc++);
     Environment->make_global(L, "getactorthreads", Actor::getactorthreads, funcnameinc++);
-    // Environment->make_global(L, "getactorfromthread", Actor::getactorfromthread, funcnameinc++);
+    Environment->make_global(L, "getactorfromthread", Actor::getactorfromthread, funcnameinc++);
     Environment->make_global(L, "runonthread", Actor::runonthread, funcnameinc++);
     Environment->make_global(L, "run_on_thread", Actor::runonthread, funcnameinc++);
     Environment->make_global(L, "isparallel", Actor::isparallel, funcnameinc++);

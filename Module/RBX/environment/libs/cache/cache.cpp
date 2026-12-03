@@ -78,7 +78,7 @@ int iscached(lua_State *L)
     lua_pushlightuserdata(L, rawUserdata);
     lua_gettable(L, -2);
 
-    lua_pushboolean(L, lua_type(L, -1) != LUA_TNIL);
+    lua_pushboolean(L, lua_rawequal(L, -1, 1) != 0);
 
     return 1;
 }

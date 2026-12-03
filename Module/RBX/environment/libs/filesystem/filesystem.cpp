@@ -909,6 +909,144 @@ int writecustomasset(lua_State *L)
     return PublishCustomAsset(L, path);
 }
 
+static int fs_dir_snapshot(lua_State *L)
+{
+    const char *err = nullptr;
+    wchar_t path[MAX_PATH_W] = {}, root[MAX_PATH_W] = {};
+    if (!ResolvePath(L, 1, path, MAX_PATH_W, &err))
+        return Err(L, err);
+    GetRoot(root);
+
+    DWORD attr = GetFileAttributesW(path);
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
+        return Err(L, ("Folder does not exist"));
+
+    lua_newtable(L);
+    std::error_code ec;
+    const size_t rootLen = wcslen(root);
+    for (std::filesystem::recursive_directory_iterator it(path, ec), end; it != end && !ec; it.increment(ec))
+    {
+        if (it->is_directory(ec))
+            continue;
+
+        const std::wstring full = it->path().wstring();
+        const wchar_t *rel = full.c_str();
+        if (_wcsnicmp(full.c_str(), root, rootLen) == 0 && (full[rootLen] == L'\\' || full[rootLen] == L'/'))
+            rel = full.c_str() + rootLen + 1;
+
+        char utf8[2048] = {};
+        WideCharToMultiByte(CP_UTF8, 0, rel, -1, utf8, sizeof(utf8), nullptr, nullptr);
+        for (char *p = utf8; *p; ++p)
+        {
+            if (*p == '\\')
+                *p = '/';
+        }
+
+        const auto ftime = it->last_write_time(ec).time_since_epoch().count();
+        const auto fsize = it->file_size(ec);
+        std::string stamp = std::to_string(ftime) + ":" + std::to_string(fsize);
+        lua_pushstring(L, utf8);
+        lua_pushlstring(L, stamp.data(), stamp.size());
+        lua_rawset(L, -3);
+    }
+
+    return 1;
+}
+
+static void RegisterDirectoryWatcherGlobal(lua_State *L)
+{
+    static const char *kDirectoryWatcherLua = R"LUA(
+local DirectoryWatcher = {}
+
+local function makeFallbackSignal()
+    local listeners = {}
+    local sig = {}
+    function sig:Connect(fn)
+        local conn = { _fn = fn, _connected = true }
+        function conn:Disconnect()
+            self._connected = false
+        end
+        table.insert(listeners, conn)
+        return conn
+    end
+    function sig:Fire(...)
+        for _, conn in ipairs(listeners) do
+            if conn._connected then
+                task.spawn(conn._fn, ...)
+            end
+        end
+    end
+    return sig
+end
+
+function DirectoryWatcher.new(path)
+    assert(type(path) == "string", "DirectoryWatcher.new expects a string path")
+    local snapshot = __fs_dir_snapshot(path)
+
+    local destroyed = false
+    local onChanged = (Signal and Signal.new) and Signal.new() or makeFallbackSignal()
+    local watcher = {
+        OnChanged = onChanged,
+    }
+
+    function watcher:Destroy()
+        destroyed = true
+    end
+
+    task.spawn(function()
+        while not destroyed do
+            task.wait(0.05)
+            if destroyed then
+                break
+            end
+            local ok, nextSnap = pcall(__fs_dir_snapshot, path)
+            if not ok or type(nextSnap) ~= "table" then
+                break
+            end
+
+            for filePath, stamp in pairs(nextSnap) do
+                if destroyed then
+                    break
+                end
+                if snapshot[filePath] ~= stamp then
+                    onChanged:Fire(filePath)
+                end
+            end
+            for filePath in pairs(snapshot) do
+                if destroyed then
+                    break
+                end
+                if nextSnap[filePath] == nil then
+                    onChanged:Fire(filePath)
+                end
+            end
+
+            snapshot = nextSnap
+        end
+    end)
+
+    return watcher
+end
+
+return DirectoryWatcher
+)LUA";
+
+    std::string bytecode = Execution::CompileScript(kDirectoryWatcherLua);
+    if (luau_load(L, "=DirectoryWatcher", bytecode.data(), bytecode.size(), 0) != LUA_OK)
+    {
+        lua_pop(L, 1);
+        return;
+    }
+    if (Closure *cl = clvalue(luaA_toobject(L, -1)))
+        if (cl && cl->l.p)
+            task_scheduler::SetProtoCapabilities(cl->l.p, &MaxCapabilities);
+
+    if (lua_pcall(L, 0, 1, 0) == LUA_OK)
+        lua_setglobal(L, "DirectoryWatcher");
+    else
+        lua_pop(L, 1);
+}
+
 void register_lib(lua_State *L)
 {
     Environment->make_global(L, ("readfile"), Filesystem::readfile, Filesystem::funcnameinc++);
@@ -928,6 +1066,8 @@ void register_lib(lua_State *L)
     Environment->make_global(L, ("dofile"), Filesystem::dofile, Filesystem::funcnameinc++);
     Environment->make_global(L, ("getcustomasset"), Filesystem::getcustomasset, Filesystem::funcnameinc++);
     Environment->make_global(L, ("writecustomasset"), Filesystem::writecustomasset, Filesystem::funcnameinc++);
+    Environment->make_global(L, ("__fs_dir_snapshot"), fs_dir_snapshot, Filesystem::funcnameinc++);
+    RegisterDirectoryWatcherGlobal(L);
 
     Environment->make_global(L, ("readfileasync"), Filesystem::readfileasync, Filesystem::funcnameinc++);
     Environment->make_global(L, ("writefileasync"), Filesystem::writefileasync, Filesystem::funcnameinc++);
