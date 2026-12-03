@@ -23,4 +23,5 @@ int create_comm_channel(lua_State *L);
 int get_comm_channel(lua_State *L);
 
 void register_lib(lua_State *L);
+void ResetLibraryState();
 } // namespace Actor

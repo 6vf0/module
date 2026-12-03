@@ -1,4 +1,5 @@
 #include <RBX/environment/env.hpp>
+#include <RBX/environment/libs/actor/actor.hpp>
 #include <RBX/environment/libs/closures/closures.hpp>
 #include <RBX/environment/libs/drawing/drawing.hpp>
 #include <RBX/environment/libs/drawingimmediate/drawingimmediate.hpp>
@@ -306,6 +307,7 @@ void Reset()
     Closures::ResetLibraryState();
     Signals::ResetLibraryState();
     Reflection::ResetLibraryState();
+    Actor::ResetLibraryState();
     Oth::ResetLibrary();
 
     Shared::ExploitThread = nullptr;

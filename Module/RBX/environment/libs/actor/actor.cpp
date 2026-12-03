@@ -779,4 +779,11 @@ void register_lib(lua_State *L)
     Environment->make_global(L, "createcommchannel", Actor::create_comm_channel, funcnameinc++);
     Environment->make_global(L, "getcommchannel", Actor::get_comm_channel, funcnameinc++);
 }
+
+void ResetLibraryState()
+{
+    std::lock_guard<std::mutex> lock(g_actorMapMutex);
+    g_actorPtrByGlobal.clear();
+    g_actorMainThread.clear();
+}
 } // namespace Actor
