@@ -28,10 +28,15 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 PLACE_ID = 90441122676618  # official sUNC testing place
-EXPLOITSTRAP = Path(os.environ.get("EXPLOITSTRAP", r"C:\Users\ezan\Documents\exploitstrap"))
-VERSION_DIR = EXPLOITSTRAP / "Versions" / "version-a6be0dc9d0dd480e"
+DEFAULT_VERSION = "version-a6be0dc9d0dd480e"  # must match the Bloxstrap version dir in use
+_EXPLOITSTRAP_ENV = os.environ.get("EXPLOITSTRAP", "")
+EXPLOITSTRAP: Path | None = Path(_EXPLOITSTRAP_ENV).expanduser() if _EXPLOITSTRAP_ENV else None
+_VERSION_DIR_ENV = os.environ.get("EXPLOITSTRAP_VERSION_DIR", "")
+VERSION_DIR: Path | None = (
+    Path(_VERSION_DIR_ENV).expanduser() if _VERSION_DIR_ENV
+    else EXPLOITSTRAP / "Versions" / DEFAULT_VERSION if EXPLOITSTRAP else None
+)
 PLAYER_LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
-MSBUILD = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2026\BuildTools\MSBuild\Current\Bin\MSBuild.exe")
 MODULE_SRC = ROOT / "Module" / "x64" / "Release" / "Module.dll"
 TOKEN_PATH = Path(os.environ.get("LOCALAPPDATA", "")) / "Orion" / "port.token"
 DECOMPILER_SRC = ROOT / "Module" / "Dependencies" / "Tovek" / "decompiler.exe"
@@ -76,9 +81,36 @@ def kill_roblox() -> None:
     subprocess.run(["taskkill", "/F", "/IM", "RobloxPlayerBeta.exe"], capture_output=True)
 
 
+def find_msbuild() -> Path:
+    """MSBUILD override, else the newest install vswhere can find."""
+    override = os.environ.get("MSBUILD", "")
+    if override:
+        candidate = Path(override)
+        if candidate.is_file():
+            return candidate
+        raise RuntimeError(f"MSBUILD points at a missing file: {candidate}")
+
+    program_files = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    vswhere = Path(program_files) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if vswhere.is_file():
+        found = subprocess.run(
+            [str(vswhere), "-latest", "-requires", "Microsoft.Component.MSBuild",
+             "-find", r"MSBuild\**\Bin\MSBuild.exe"],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        if found:
+            candidate = Path(found.splitlines()[0].strip())
+            if candidate.is_file():
+                return candidate
+
+    raise RuntimeError("MSBuild not found: install the VS build tools or set MSBUILD to MSBuild.exe")
+
+
 def deploy() -> dict:
     if not MODULE_SRC.is_file():
         raise RuntimeError(f"Missing built module: {MODULE_SRC}")
+    if VERSION_DIR is None:
+        raise RuntimeError("set EXPLOITSTRAP (or EXPLOITSTRAP_VERSION_DIR) to the Bloxstrap install to deploy to")
     if not VERSION_DIR.is_dir():
         raise RuntimeError(f"Missing Bloxstrap version dir: {VERSION_DIR}")
     subprocess.run(
@@ -418,7 +450,7 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.build:
         log("building module...")
-        r = subprocess.run([str(MSBUILD), "Module/Orion.vcxproj", "/p:Configuration=Release", "/p:Platform=x64", "/m", "/nologo", "/v:minimal"], cwd=ROOT)
+        r = subprocess.run([str(find_msbuild()), "Module/Orion.vcxproj", "/p:Configuration=Release", "/p:Platform=x64", "/m", "/nologo", "/v:minimal"], cwd=ROOT)
         if r.returncode != 0:
             log("build failed")
             return 2
