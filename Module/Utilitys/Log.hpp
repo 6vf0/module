@@ -89,6 +89,7 @@ struct State
     char path[MAX_PATH];
     char prevPath[MAX_PATH];
     bool initialized;
+    unsigned pendingWrites;
 };
 
 inline std::atomic<uint8_t> &LevelStorage()
@@ -174,6 +175,7 @@ inline void RotateIfNeededLocked(State &state)
     state.handle = CreateFileA(state.path, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    state.pendingWrites = 0;
 }
 
 inline void Write(const char *text, int length)
@@ -191,7 +193,14 @@ inline void Write(const char *text, int length)
     {
         DWORD written = 0;
         WriteFile(state.handle, text, static_cast<DWORD>(length), &written, nullptr);
-        FlushFileBuffers(state.handle);
+        // Flushing every line costs a disk round trip per log call, which is
+        // visible during script bursts and under real-time AV. 64 lines or a
+        // rotation is soon enough to survive a crash.
+        if (++state.pendingWrites >= 64)
+        {
+            FlushFileBuffers(state.handle);
+            state.pendingWrites = 0;
+        }
     }
     LeaveCriticalSection(&state.lock);
 }
