@@ -7,6 +7,7 @@
 *.ilk
 *.exp
 *.lib
+!Module/Dependencies/**/lib/*.lib
 *.iobj
 *.ipdb
 *.obj
@@ -55,6 +56,9 @@ Emulator/.vsbuild/
 Module/build/
 Module/build_verify/
 Module/.vsbuild/
+Module/x64/
+Module/Debug/
+Module/Release/
 /UI/
 
 # OS
@@ -79,7 +83,3 @@ Module/.maintenance/auto_tests/sunc_run_once.lua
 Module/.maintenance/auto_tests/tiny.lua
 Module/.maintenance/sunc_official_once.lua
 
-# Unreferenced Luau dump leftovers (not part of the build)
-Module/Dependencies/Luau2/Bytecode/include/Luau/BytecodeDump.h
-Module/Dependencies/Luau2/Bytecode/include/Luau/BytecodeSlotAllocation.h
-Module/Dependencies/Luau2/Bytecode/src/BytecodeDump.cpp
