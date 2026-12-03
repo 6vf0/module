@@ -467,10 +467,10 @@ inline int module::core::environment::c_http::http_get(lua_State *L)
     headers.insert({("Accept"), ("*/*")});
 
     return Yielding::YieldExecution(L, [url, headers, noCache]() -> std::function<int(lua_State *)> {
-        LOGF("HTTP", "GET started");
+        LOGF("HTTP", "GET started: url=%s", url.c_str());
         http_result_t result = do_request(H_GET, url, headers, "");
-        LOGF("HTTP", "GET finished: status=%d bytes=%zu error=%s", result.status_code, result.body.size(),
-             result.error.c_str());
+        LOGF("HTTP", "GET finished: url=%s status=%d bytes=%zu error=%s", url.c_str(), result.status_code,
+             result.body.size(), result.error.c_str());
 
         return [result, url, noCache](lua_State *L) -> int {
             // A failed request must not look like a successful body. Raising
@@ -639,7 +639,10 @@ inline int module::core::environment::c_http::request(lua_State *L)
     }
 
     return Yielding::YieldExecution(L, [=]() -> std::function<int(lua_State *)> {
+        LOGF("HTTP", "request started: method=%d url=%s", static_cast<int>(method), url.c_str());
         http_result_t response = do_request(method, url, headers, body, content_type);
+        LOGF("HTTP", "request finished: url=%s success=%d status=%d bytes=%zu error=%s", url.c_str(),
+             response.success ? 1 : 0, response.status_code, response.body.size(), response.error.c_str());
 
         return [response](lua_State *L) -> int {
             if (!response.success)

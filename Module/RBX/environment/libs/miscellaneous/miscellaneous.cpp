@@ -405,12 +405,14 @@ int getgenv(lua_State *L)
 }
 int identifyexecutor(lua_State *L)
 {
+    LOGF("sUNCTrace", "identifyexecutor enter L=%p", L);
     lua_pushstring(L, ("Paradox"));
     lua_pushstring(L, ("1.0.1"));
     return 2;
 }
 int getexecutorname(lua_State *L)
 {
+    LOGF("sUNCTrace", "getexecutorname enter L=%p", L);
     lua_pushstring(L, ("Paradox"));
     return 1;
 }

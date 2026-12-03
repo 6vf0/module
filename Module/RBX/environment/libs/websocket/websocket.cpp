@@ -17,6 +17,7 @@
 #include <lua.h>
 #include <luacode.h>
 #include <lualib.h>
+#include <Utilitys/Log.hpp>
 
 #include <RBX/environment/env.hpp>
 #include <RBX/environment/yielding/yielding.hpp>
@@ -192,10 +193,16 @@ void pump(std::shared_ptr<connection> state)
 
         const DWORD status = WinHttpWebSocketReceive(sock, chunk, sizeof(chunk), &read, &kind);
         if (status != NO_ERROR)
+        {
+            LOGF("WebSocket", "pump receive error status=%lu", status);
             break;
+        }
 
         if (kind == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE)
+        {
+            LOGF("WebSocket", "pump close frame");
             break;
+        }
 
         if (read > 0)
             message.append(chunk, read);
@@ -209,6 +216,7 @@ void pump(std::shared_ptr<connection> state)
             std::lock_guard<std::mutex> guard(state->lock);
             state->inbox.push_back(message);
         }
+        LOGF("WebSocket", "pump recv len=%zu", message.size());
 
         message.clear();
     }
@@ -327,6 +335,7 @@ int RegisterConnection(lua_State *L, std::shared_ptr<connection> state)
 int open(lua_State *L)
 {
     const std::string url = luaL_checkstring(L, 1);
+    LOGF("WebSocket", "open enter url=%s", url.c_str());
 
     const address target = parse(url);
     if (!target.valid)
@@ -334,10 +343,11 @@ int open(lua_State *L)
 
     if (lua_isyieldable(L))
     {
-        return Yielding::YieldExecution(L, [target]() -> std::function<int(lua_State *)> {
+        return Yielding::YieldExecution(L, [target, url]() -> std::function<int(lua_State *)> {
             std::shared_ptr<connection> state;
             std::string err;
             const bool ok = ConnectBlocking(target, state, err);
+            LOGF("WebSocket", "open finished url=%s ok=%d err=%s", url.c_str(), ok ? 1 : 0, err.c_str());
             // NOTE: never raise through luaL_error from a resume lambda.
             // The lambda runs inside Yielded, so a longjmp would unwind
             // past the C++ frames holding `state`/`err` and abort the
@@ -366,7 +376,8 @@ int open(lua_State *L)
 
 int poll(lua_State *L)
 {
-    const auto state = find(static_cast<std::uint64_t>(luaL_checknumber(L, 1)));
+    const std::uint64_t id = static_cast<std::uint64_t>(luaL_checknumber(L, 1));
+    const auto state = find(id);
     if (!state)
     {
         lua_pushnil(L);
@@ -390,7 +401,14 @@ int poll(lua_State *L)
         lua_rawseti(L, -2, ++written);
     }
 
-    lua_pushboolean(L, state->closed.load() && taken.empty());
+    const bool done = state->closed.load() && taken.empty();
+    if (done)
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        g_sockets.erase(id);
+    }
+
+    lua_pushboolean(L, done);
     return 2;
 }
 
@@ -458,6 +476,7 @@ int send(lua_State *L)
 
     const DWORD status = WinHttpWebSocketSend(sock, bufferType, reinterpret_cast<BYTE *>(const_cast<char *>(message)),
                                               static_cast<DWORD>(length));
+    LOGF("WebSocket", "send len=%zu status=%lu", length, status);
 
     if (status != NO_ERROR)
         luaL_error(L, "the message could not be sent");
@@ -468,29 +487,21 @@ int send(lua_State *L)
 int close(lua_State *L)
 {
     const std::uint64_t id = static_cast<std::uint64_t>(luaL_checknumber(L, 1));
+    LOGF("WebSocket", "close enter id=%llu", static_cast<unsigned long long>(id));
     std::shared_ptr<connection> state;
     {
         std::lock_guard<std::mutex> guard(g_lock);
         auto it = g_sockets.find(id);
         if (it == g_sockets.end())
             return 0;
+        // Keep the registry entry: the reader can still deliver a final
+        // message, and the Lua poll loop must be able to drain it.
         state = it->second;
-        g_sockets.erase(it);
     }
 
-    state->closed = true;
+    // `closed` is owned by pump(): it means the reader has drained the socket.
+    // Setting it here races the final in-flight receive and drops its message.
     release(state);
-
-    // If reader was never started, ensure handles are released.
-    if (!state->reader.joinable())
-    {
-        // reader may have already exited and released; release_handles is safe if nulled
-        // but we detached - can't check joinable reliably. best effort: if socket still set, release on bg thread
-        std::thread([state]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            release_handles(state);
-        }).detach();
-    }
 
     return 0;
 }

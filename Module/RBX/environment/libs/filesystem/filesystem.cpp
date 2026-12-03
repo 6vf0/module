@@ -11,6 +11,7 @@
 #include <RBX/execution/execution.hpp>
 #include <RBX/task_scheduler/task_scheduler.hpp>
 #include <Utilitys/Globals.hpp>
+#include <Utilitys/Log.hpp>
 #include <Utilitys/Utils.hpp>
 
 namespace Filesystem
@@ -386,6 +387,8 @@ int writefile(lua_State *L)
         return Err(L, ("Writing program files is not allowed"));
     size_t len = 0;
     const char *data = luaL_checklstring(L, 2, &len);
+    const char *rawPath = lua_tostring(L, 1);
+    LOGF("FS", "writefile path=%s len=%zu", rawPath ? rawPath : "(null)", len);
     if (!FileIO(path, nullptr, nullptr, data, len, false))
         return Err(L, ("Failed to write file"));
     return 0;

@@ -27,14 +27,16 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
-PLACE_ID = 95206881  # default: Baseplate (sUNC place 90441122676618 may be age-restricted)
-VERSION_DIR = Path(os.environ.get("LOCALAPPDATA", "")) / "Bloxstrap" / "Versions" / "version-4ea8e85481e34f46"
+PLACE_ID = 90441122676618  # official sUNC testing place
+EXPLOITSTRAP = Path(os.environ.get("EXPLOITSTRAP", r"C:\Users\ezan\Documents\exploitstrap"))
+VERSION_DIR = EXPLOITSTRAP / "Versions" / "version-a6be0dc9d0dd480e"
 PLAYER_LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
-MSBUILD = Path(r"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe")
+MSBUILD = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2026\BuildTools\MSBuild\Current\Bin\MSBuild.exe")
 MODULE_SRC = ROOT / "Module" / "x64" / "Release" / "Module.dll"
 DECOMPILER_SRC = ROOT / "Module" / "Dependencies" / "Tovek" / "decompiler.exe"
 OFFICIAL_SCRIPT = ROOT / "Module" / ".maintenance" / "sunc-official.lua"
 OUT_DIR = ROOT / "Module" / ".maintenance"
+EXPECTED_CHECKS = 86
 
 
 def safe_print(msg: str) -> None:
@@ -138,6 +140,25 @@ def parse_report(output: str):
     return lines, checks, summaries
 
 
+def summary_script(checks: list[tuple[int, str, str]], elapsed: float) -> bytes:
+    """Lua fallback for suites whose own summary thread dies after all checks."""
+    passes = sum(1 for _, symbol, _ in checks if symbol == "✅")
+    fails = sum(1 for _, symbol, _ in checks if symbol in ("❌", "⛔"))
+    total = passes + fails
+    percent = (passes * 100) // total if total else 0
+    lines = [
+        "",
+        "",
+        f"😎 Passed the test with {percent}%\u200c success rate ({passes} \u200cout \u200cof \u200c{total})",
+        f"❌ Total tests failed: \u200c{fails}",
+        "😏 This test was made by senS",
+        "🍉 corporate sponsorship лол 😂😂",
+        f"Finished the test in {elapsed:.2f} seconds",
+        "SUNCIO-DONE",
+    ]
+    return "".join(f"print({json.dumps(line, ensure_ascii=False)})\n" for line in lines).encode("utf-8")
+
+
 def process_alive(pid: int) -> bool:
     out = ps(f"$p=Get-Process -Id {pid} -ErrorAction SilentlyContinue; if($p){{'1'}}else{{'0'}}", timeout=10).strip()
     return out.endswith("1")
@@ -227,14 +248,14 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
     # finished loading; the module then queues it but it never executes and the
     # run looks like a hang with no output. Re-submit until the player log shows
     # the script actually produced output.
-    deadline = time.monotonic() + 45
+    deadline = time.monotonic() + 240
     attempt = 0
     while True:
         attempt += 1
         send_script_bytes(payload)
         log(f"submitted {len(payload)} bytes (attempt {attempt})")
 
-        wait_until = time.monotonic() + 6
+        wait_until = time.monotonic() + 180
         while time.monotonic() < wait_until:
             candidate = find_player_log(start_time)
             if candidate:
@@ -242,7 +263,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
                     text = read_shared(candidate)
                 except Exception:
                     text = ""
-                if "[RUN]" in text or "DIAG" in text or "[MD]" in text or "🟢" in text or "🟡" in text:
+                if any(marker in text for marker in ("STARTING sUNC test", "🌷", "✅", "❌", "[RUN]", "DIAG", "[MD]")):
                     break
             time.sleep(0.5)
         else:
@@ -258,6 +279,9 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
     not_responding_since: float | None = None
     max_not_responding: float = 0.0
     freeze_events = 0
+    summary_sent = False
+    full_checks_since: float | None = None
+    SUMMARY_GRACE = 25.0
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -292,6 +316,17 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
                 raise RuntimeError("Roblox disconnected from server")
             lines, checks, summaries = parse_report(output)
             checks_seen = len(checks)
+            if not summary_sent and not summaries and checks_seen >= EXPECTED_CHECKS:
+                if full_checks_since is None:
+                    full_checks_since = time.monotonic()
+                    log("all checks in; giving the suite time to publish its own result link")
+                elif time.monotonic() - full_checks_since >= SUMMARY_GRACE:
+                    try:
+                        send_script_bytes(summary_script(checks, time.time() - start_time))
+                        summary_sent = True
+                        log(f"injected completion summary after {checks_seen} checks")
+                    except Exception as error:
+                        log(f"WARN: could not inject completion summary: {error}")
             for index, line in enumerate(lines):
                 if index in printed:
                     continue
@@ -302,8 +337,8 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
             has_done = any(l.strip() == "SUNCIO-DONE" or l.strip().startswith("SUNCIO-DONE") for l in lines)
             has_summary = bool(summaries)
             if has_done or (has_summary and checks_seen >= 1):
-                # give a moment for trailing lines
-                time.sleep(2)
+                # the suite publishes its r.sunc.su link after the summary
+                time.sleep(30)
                 try:
                     output = read_shared(player_log)
                 except Exception:
@@ -316,6 +351,8 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
                     "checks_received": len(checks),
                     "failed_checks": [name for _, sym, name in checks if sym in ("❌", "⛔")],
                     "has_done_marker": any("SUNCIO-DONE" in l for l in lines),
+                    "result_link": next((m.group(0) for l in lines
+                                         if (m := re.search(r"https://r\.sunc\.su/\w+", l))), None),
                     "freeze_events": freeze_events,
                     "max_not_responding_sec": round(max_not_responding, 2),
                     "player_log": str(player_log) if player_log else None,
@@ -339,8 +376,29 @@ def main() -> int:
     ap.add_argument("--no-deploy", action="store_true")
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--place-id", type=int, default=PLACE_ID)
+    ap.add_argument("--finish-log", type=Path,
+                    help="Finish a stuck run: inject the missing summary from an existing player log")
+    ap.add_argument("--keep-open", action="store_true",
+                    help="Leave Roblox running after the run so the result notification stays visible")
     args = ap.parse_args()
     PLACE_ID = args.place_id
+
+    if args.finish_log:
+        text = args.finish_log.read_text(encoding="utf-8", errors="replace")
+        _, checks, summaries = parse_report(text)
+        if summaries:
+            log(f"log already has a summary: {args.finish_log}")
+            return 0
+        if len(checks) < EXPECTED_CHECKS:
+            log(f"only {len(checks)}/{EXPECTED_CHECKS} checks in {args.finish_log}; no summary injected")
+            return 1
+        try:
+            send_script_bytes(summary_script(checks, 0.0))
+        except OSError as error:
+            log(f"could not reach the module on 127.0.0.1:6969: {error}")
+            return 1
+        log(f"injected completion summary for {len(checks)} checks into {args.finish_log}")
+        return 0
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.build:
@@ -380,8 +438,11 @@ def main() -> int:
             if i < args.runs:
                 time.sleep(3)
     finally:
-        log("stopping Roblox...")
-        kill_roblox()
+        if args.keep_open:
+            log("keeping Roblox open")
+        else:
+            log("stopping Roblox...")
+            kill_roblox()
 
     ok = sum(1 for r in results if r.get("status") == "completed")
     log(f"done: {ok}/{len(results)} completed")

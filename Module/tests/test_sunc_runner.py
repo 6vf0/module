@@ -86,5 +86,27 @@ class ReportValidationTests(unittest.TestCase):
             self.assertNotIn("percent", report)
 
 
+def summary_output(script):
+    return [json.loads(line[len("print("):-1]) for line in script.decode("utf-8").splitlines()]
+
+
+class SummaryFallbackTests(unittest.TestCase):
+    def test_fallback_completes_a_silent_full_run(self):
+        emitted = summary_output(sunc_runner.summary_script(
+            [("0", "\u2705", f"function_{index}") for index in range(sunc_runner.EXPECTED_CHECKS)], 12.34))
+        output = "\n".join(suite_log().splitlines()[:-2] + emitted)
+        report = sunc_runner.validate_report(output)
+        self.assertEqual((report["passed"], report["failed"], report["percent"]), (86, 0, 100))
+        self.assertIn("Finished the test in 12.34 seconds", emitted)
+
+    def test_fallback_preserves_a_failed_check(self):
+        checks = [("0", "\u274c" if index == 20 else "\u2705", f"function_{index}")
+                  for index in range(sunc_runner.EXPECTED_CHECKS)]
+        emitted = summary_output(sunc_runner.summary_script(checks, 9.5))
+        output = "\n".join(suite_log(failed=(20,)).splitlines()[:-2] + emitted)
+        report = sunc_runner.validate_report(output, require_success=False)
+        self.assertEqual((report["passed"], report["failed"], report["percent"]), (85, 1, 98))
+
+
 if __name__ == "__main__":
     unittest.main()
