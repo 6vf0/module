@@ -469,14 +469,14 @@ int getgenv(lua_State *L)
 int identifyexecutor(lua_State *L)
 {
     LOGF("sUNCTrace", "identifyexecutor enter L=%p", L);
-    lua_pushstring(L, ("Paradox"));
-    lua_pushstring(L, ("1.0.1"));
+    lua_pushstring(L, ("Orion"));
+    lua_pushstring(L, ("1.0.0");
     return 2;
 }
 int getexecutorname(lua_State *L)
 {
     LOGF("sUNCTrace", "getexecutorname enter L=%p", L);
-    lua_pushstring(L, ("Paradox"));
+    lua_pushstring(L, ("Orion"));
     return 1;
 }
 int GetObjects(lua_State *L)
@@ -1017,7 +1017,7 @@ int getfflagtype(lua_State *L)
 }
 int getexecutorversion(lua_State *L)
 {
-    lua_pushstring(L, "1.0.1");
+    lua_pushstring(L, "1.0.0");
     return 1;
 }
 int get_process_identifier(lua_State *L)

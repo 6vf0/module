@@ -589,7 +589,7 @@ void module::core::graphics::ui::c_ui::draw()
     }
     PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
-    if (Begin(("##paradox_root"), nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse))
+    if (Begin(("##orion_root"), nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse))
     {
         ImDrawList *draw_list = GetWindowDrawList();
         ImVec2 origin = GetWindowPos();
@@ -605,7 +605,7 @@ void module::core::graphics::ui::c_ui::draw()
             draw_list->AddText(
                 GetFont(), GetFontSize() + 1.0f,
                 ImVec2(origin.x + pad + badge + 12.0f * scale, origin.y + header_height * 0.5f - GetFontSize() * 0.62f),
-                kTextStrong, "Paradox");
+                kTextStrong, "Orion");
 
             const char *version = "v1.0";
             float version_x = origin.x + size.x - pad - CalcTextSize(version).x;

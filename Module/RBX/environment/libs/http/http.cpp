@@ -459,11 +459,11 @@ inline int module::core::environment::c_http::http_get(lua_State *L)
     headers.insert({("Roblox-Session-Id"), session_id_json.dump()});
     headers.insert({("Roblox-Place-Id"), place_id});
     headers.insert({("Roblox-Game-Id"), game_id});
-    headers.insert({("Exploit-Identifier"), ("Paradox")});
+    headers.insert({("Exploit-Identifier"), ("Orion")});
     headers.insert({("Exploit-Guid"), hwid});
     headers.insert({("Fingerprint"), hwid});
-    headers.insert({("Paradox-Fingerprint"), hwid});
-    headers.insert({("Paradox-User-Identifier"), hwid});
+    headers.insert({("Orion-Fingerprint"), hwid});
+    headers.insert({("Orion-User-Identifier"), hwid});
     headers.insert({("Accept"), ("*/*")});
 
     return Yielding::YieldExecution(L, [url, headers, noCache]() -> std::function<int(lua_State *)> {
@@ -607,7 +607,7 @@ inline int module::core::environment::c_http::request(lua_State *L)
     };
 
     if (!has_header(("User-Agent")))
-        headers.insert({("User-Agent"), ("Paradox/1.0")});
+        headers.insert({("User-Agent"), ("Orion/1.0")});
     if (!has_header(("Roblox-Session-Id")))
         headers.insert({("Roblox-Session-Id"), session_id_json.dump()});
     if (!has_header(("Roblox-Place-Id")))
@@ -615,15 +615,15 @@ inline int module::core::environment::c_http::request(lua_State *L)
     if (!has_header(("Roblox-Game-Id")))
         headers.insert({("Roblox-Game-Id"), game_id});
     if (!has_header(("Exploit-Identifier")))
-        headers.insert({("Exploit-Identifier"), ("Paradox")});
+        headers.insert({("Exploit-Identifier"), ("Orion")});
     if (!has_header(("Exploit-Guid")))
         headers.insert({("Exploit-Guid"), hwid});
     if (!has_header(("Fingerprint")))
         headers.insert({("Fingerprint"), hwid});
-    if (!has_header(("Paradox-Fingerprint")))
-        headers.insert({("Paradox-Fingerprint"), hwid});
-    if (!has_header(("Paradox-User-Identifier")))
-        headers.insert({("Paradox-User-Identifier"), hwid});
+    if (!has_header(("Orion-Fingerprint")))
+        headers.insert({("Orion-Fingerprint"), hwid});
+    if (!has_header(("Orion-User-Identifier")))
+        headers.insert({("Orion-User-Identifier"), hwid});
     if (!has_header(("Accept")))
         headers.insert({("Accept"), ("*/*")});
 
@@ -771,11 +771,11 @@ inline int module::core::environment::c_http::http_post(lua_State *L)
     headers.insert({("Roblox-Session-Id"), session_id_json.dump()});
     headers.insert({("Roblox-Place-Id"), place_id});
     headers.insert({("Roblox-Game-Id"), game_id});
-    headers.insert({("Exploit-Identifier"), ("Paradox")});
+    headers.insert({("Exploit-Identifier"), ("Orion")});
     headers.insert({("Exploit-Guid"), hwid});
     headers.insert({("Fingerprint"), hwid});
-    headers.insert({("Paradox-Fingerprint"), hwid});
-    headers.insert({("Paradox-User-Identifier"), hwid});
+    headers.insert({("Orion-Fingerprint"), hwid});
+    headers.insert({("Orion-User-Identifier"), hwid});
     headers.insert({("Accept"), ("*/*")});
 
     return Yielding::YieldExecution(L, [url, body, headers, content_type]() -> std::function<int(lua_State *)> {
