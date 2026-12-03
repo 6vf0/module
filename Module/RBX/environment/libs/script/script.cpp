@@ -909,6 +909,9 @@ int checkcaller(lua_State *L)
     static int _c = 0;
     if (++_c <= 3 || (_c % 1000) == 0)
         LOGF("sUNCTrace", "checkcaller #%d L=%p", _c, L);
+    if (Oth::g_inTrampoline.load(std::memory_order_acquire))
+        LOGF("TrampTrace", "checkcaller inTramp L=%p g_tramp=%d", L,
+             Oth::g_trampolineGameThread.load(std::memory_order_acquire));
     if (Oth::g_trampolineGameThread.load(std::memory_order_acquire) > 0)
     {
         lua_pushboolean(L, false);

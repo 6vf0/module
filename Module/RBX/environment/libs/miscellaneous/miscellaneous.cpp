@@ -388,15 +388,77 @@ int getthreadidentity(lua_State *L)
     lua_pushinteger(L, L->userdata->Identity);
     return 1;
 }
+static int g_genvProxyRef = LUA_NOREF;
+static global_State *g_genvProxyGlobal = nullptr;
+static LuaTable *g_genvProxyGt = nullptr;
+
 int getgenv(lua_State *L)
 {
     lua_State *Owner = Shared::ExploitThread;
     if (Owner && Owner->gt && Owner->global == L->global)
     {
-        lua_rawcheckstack(L, 1);
-        luaC_threadbarrier(L);
-        sethvalue(L, L->top, Owner->gt);
-        incr_top(L);
+        if (g_genvProxyGlobal != L->global || g_genvProxyGt != Owner->gt)
+        {
+            g_genvProxyRef = LUA_NOREF;
+            g_genvProxyGlobal = L->global;
+            g_genvProxyGt = Owner->gt;
+        }
+
+        if (g_genvProxyRef == LUA_NOREF)
+        {
+            lua_rawcheckstack(L, 6);
+            luaC_threadbarrier(L);
+
+            lua_newtable(L);
+            const int proxyIdx = lua_gettop(L);
+
+            lua_newtable(L);
+            const int mtIdx = lua_gettop(L);
+
+            sethvalue(L, L->top, Owner->gt);
+            incr_top(L);
+            const int gtIdx = lua_gettop(L);
+
+            lua_pushstring(L, ("__index"));
+            lua_pushvalue(L, gtIdx);
+            lua_rawset(L, mtIdx);
+
+            lua_pushstring(L, ("__newindex"));
+            lua_pushvalue(L, gtIdx);
+            lua_pushcclosure(
+                L,
+                [](lua_State *LS) -> int {
+                    if (lua_type(LS, 2) == LUA_TSTRING && std::strcmp(lua_tostring(LS, 2), ("getoriginalenv")) == 0)
+                        luaL_error(LS, ("getoriginalenv is read-only"));
+                    lua_pushvalue(LS, 2);
+                    lua_pushvalue(LS, 3);
+                    lua_settable(LS, lua_upvalueindex(1));
+                    return 0;
+                },
+                ("genv_proxy_newindex"), 1);
+            lua_rawset(L, mtIdx);
+
+            lua_pushstring(L, ("__iter"));
+            lua_pushvalue(L, gtIdx);
+            lua_pushcclosure(
+                L,
+                [](lua_State *LS) -> int {
+                    lua_getglobal(LS, ("next"));
+                    lua_pushvalue(LS, lua_upvalueindex(1));
+                    lua_pushnil(LS);
+                    return 3;
+                },
+                ("genv_proxy_iter"), 1);
+            lua_rawset(L, mtIdx);
+
+            lua_pop(L, 1); // gtIdx
+            lua_setmetatable(L, proxyIdx);
+
+            g_genvProxyRef = lua_ref(L, -1);
+            lua_pop(L, 1); // proxyIdx
+        }
+
+        lua_getref(L, g_genvProxyRef);
         return 1;
     }
 
@@ -1461,8 +1523,338 @@ static void ProtectSnapshotValue(lua_State *L, int valIdx, std::unordered_set<Lu
     }
 }
 
+static void PushUnhookedClosure(lua_State *L, int idx)
+{
+    idx = lua_absindex(L, idx);
+    if (lua_isfunction(L, idx))
+    {
+        Closure *cl = clvalue(luaA_toobject(L, idx));
+        auto it = Closures::HookRecords.find(cl);
+        if (it != Closures::HookRecords.end() && it->second.OriginalRef != LUA_NOREF)
+        {
+            lua_getref(L, it->second.OriginalRef);
+            return;
+        }
+    }
+    lua_pushvalue(L, idx);
+}
+
+static bool IsOriginalProxy(lua_State *L, int idx)
+{
+    if (!lua_getmetatable(L, idx))
+        return false;
+    lua_rawgetfield(L, -1, ("__original_target"));
+    const bool ok = !lua_isnil(L, -1);
+    lua_pop(L, 2);
+    return ok;
+}
+
+static void UnwrapOriginalTarget(lua_State *L, int idx)
+{
+    idx = lua_absindex(L, idx);
+    if (lua_getmetatable(L, idx))
+    {
+        lua_rawgetfield(L, -1, ("__original_target"));
+        if (!lua_isnil(L, -1))
+        {
+            lua_remove(L, -2);
+            return;
+        }
+        lua_pop(L, 2);
+    }
+    lua_pushvalue(L, idx);
+}
+
+static void PushOriginalInstanceProxy(lua_State *L, int instIdx);
+
+static int OriginalMethodThunk(lua_State *L)
+{
+    const int nargs = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1)); // unhooked method
+    if (nargs >= 1)
+    {
+        if (IsOriginalProxy(L, 1))
+            UnwrapOriginalTarget(L, 1);
+        else
+            lua_pushvalue(L, 1);
+        for (int i = 2; i <= nargs; ++i)
+            lua_pushvalue(L, i);
+    }
+    lua_call(L, nargs, LUA_MULTRET);
+    return lua_gettop(L) - nargs;
+}
+
+static void ReadOriginalIndex(lua_State *L, int targetIdx, int keyIdx)
+{
+    targetIdx = lua_absindex(L, targetIdx);
+    keyIdx = lua_absindex(L, keyIdx);
+
+    if (!lua_getmetatable(L, targetIdx))
+    {
+        if (lua_istable(L, targetIdx))
+        {
+            lua_pushvalue(L, keyIdx);
+            lua_rawget(L, targetIdx);
+        }
+        else
+        {
+            lua_pushnil(L);
+        }
+        return;
+    }
+    const int origMtIdx = lua_gettop(L);
+    lua_rawgetfield(L, origMtIdx, ("__index"));
+    const int idxType = lua_type(L, -1);
+    if (idxType == LUA_TFUNCTION)
+    {
+        PushUnhookedClosure(L, -1);
+        lua_remove(L, -2); // pop hooked __index
+        lua_remove(L, -2); // pop origMtIdx
+        lua_pushvalue(L, targetIdx);
+        lua_pushvalue(L, keyIdx);
+        lua_call(L, 2, 1);
+        return;
+    }
+    if (idxType == LUA_TTABLE)
+    {
+        lua_remove(L, -2); // pop origMtIdx
+        lua_pushvalue(L, keyIdx);
+        lua_gettable(L, -2);
+        lua_remove(L, -2); // pop __index table
+        return;
+    }
+    lua_pop(L, 2);
+    lua_pushnil(L);
+}
+
+static void PushOriginalInstanceProxy(lua_State *L, int instIdx)
+{
+    instIdx = lua_absindex(L, instIdx);
+    lua_newuserdata(L, 0);
+    const int proxyIdx = lua_gettop(L);
+
+    lua_newtable(L);
+    const int mtIdx = lua_gettop(L);
+
+    lua_pushstring(L, ("__type"));
+    lua_pushstring(L, ("Instance"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__original_target"));
+    lua_pushvalue(L, instIdx);
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__index"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+            ReadOriginalIndex(LS, realIdx, 2);
+            const int resIdx = lua_gettop(LS);
+
+            if (lua_isfunction(LS, resIdx))
+            {
+                PushUnhookedClosure(LS, resIdx);
+                lua_pushcclosure(LS, OriginalMethodThunk, ("orig_method"), 1);
+                return 1;
+            }
+            const char *tn = luaL_typename(LS, resIdx);
+            if (tn && std::strcmp(tn, ("Instance")) == 0)
+            {
+                PushOriginalInstanceProxy(LS, resIdx);
+                return 1;
+            }
+            return 1;
+        },
+        ("orig_inst_index"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__namecall"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            const char *method = lua_namecallatom(LS, nullptr);
+            if (!method)
+                luaL_error(LS, ("missing namecall method"));
+
+            const int nargs = lua_gettop(LS);
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+
+            lua_pushstring(LS, method);
+            const int keyIdx = lua_gettop(LS);
+            ReadOriginalIndex(LS, realIdx, keyIdx);
+            if (!lua_isfunction(LS, -1))
+                luaL_error(LS, ("%s is not a valid member"), method);
+
+            PushUnhookedClosure(LS, -1);
+            lua_pushvalue(LS, realIdx);
+            for (int i = 2; i <= nargs; ++i)
+                lua_pushvalue(LS, i);
+            lua_call(LS, nargs, LUA_MULTRET);
+            return lua_gettop(LS) - (keyIdx + 1);
+        },
+        ("orig_inst_namecall"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__newindex"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+            if (lua_getmetatable(LS, realIdx))
+            {
+                lua_rawgetfield(LS, -1, ("__newindex"));
+                if (lua_isfunction(LS, -1))
+                {
+                    PushUnhookedClosure(LS, -1);
+                    lua_pushvalue(LS, realIdx);
+                    lua_pushvalue(LS, 2);
+                    lua_pushvalue(LS, 3);
+                    lua_call(LS, 3, 0);
+                    return 0;
+                }
+            }
+            lua_pushvalue(LS, 2);
+            lua_pushvalue(LS, 3);
+            lua_settable(LS, realIdx);
+            return 0;
+        },
+        ("orig_inst_newindex"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__tostring"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            luaL_tolstring(LS, -1, nullptr);
+            return 1;
+        },
+        ("orig_inst_tostring"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__eq"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            UnwrapOriginalTarget(LS, 2);
+            lua_pushboolean(LS, lua_equal(LS, -2, -1) != 0);
+            return 1;
+        },
+        ("orig_inst_eq"));
+    lua_rawset(L, mtIdx);
+
+    lua_setmetatable(L, proxyIdx);
+}
+
+static void PushOriginalTableProxy(lua_State *L, int tblIdx)
+{
+    tblIdx = lua_absindex(L, tblIdx);
+    lua_newtable(L);
+    const int proxyIdx = lua_gettop(L);
+
+    lua_newtable(L);
+    const int mtIdx = lua_gettop(L);
+
+    lua_pushstring(L, ("__original_target"));
+    lua_pushvalue(L, tblIdx);
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__index"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+            lua_pushvalue(LS, 2);
+            if (lua_rawget(LS, realIdx) != LUA_TNIL)
+                return 1;
+            lua_pop(LS, 1);
+            ReadOriginalIndex(LS, realIdx, 2);
+            return 1;
+        },
+        ("orig_tbl_index"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__newindex"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+            if (lua_getmetatable(LS, realIdx))
+            {
+                lua_rawgetfield(LS, -1, ("__newindex"));
+                if (lua_isfunction(LS, -1))
+                {
+                    PushUnhookedClosure(LS, -1);
+                    lua_pushvalue(LS, realIdx);
+                    lua_pushvalue(LS, 2);
+                    lua_pushvalue(LS, 3);
+                    lua_call(LS, 3, 0);
+                    return 0;
+                }
+            }
+            lua_pushvalue(LS, 2);
+            lua_pushvalue(LS, 3);
+            lua_rawset(LS, realIdx);
+            return 0;
+        },
+        ("orig_tbl_newindex"));
+    lua_rawset(L, mtIdx);
+
+    lua_pushstring(L, ("__call"));
+    lua_pushcfunction(
+        L,
+        [](lua_State *LS) -> int {
+            const int nargs = lua_gettop(LS);
+            UnwrapOriginalTarget(LS, 1);
+            const int realIdx = lua_gettop(LS);
+            if (lua_getmetatable(LS, realIdx))
+            {
+                lua_rawgetfield(LS, -1, ("__call"));
+                if (lua_isfunction(LS, -1))
+                {
+                    PushUnhookedClosure(LS, -1);
+                    lua_pushvalue(LS, realIdx);
+                    for (int i = 2; i <= nargs; ++i)
+                        lua_pushvalue(LS, i);
+                    lua_call(LS, nargs, LUA_MULTRET);
+                    return lua_gettop(LS) - (realIdx + 2);
+                }
+            }
+            luaL_error(LS, ("attempt to call a table value"));
+            return 0;
+        },
+        ("orig_tbl_call"));
+    lua_rawset(L, mtIdx);
+
+    lua_setmetatable(L, proxyIdx);
+}
+
 int getoriginalenv(lua_State *L)
 {
+    if (lua_gettop(L) >= 1 && !lua_isnil(L, 1))
+    {
+        const int t = lua_type(L, 1);
+        if (t == LUA_TTABLE)
+        {
+            PushOriginalTableProxy(L, 1);
+            return 1;
+        }
+        const char *tn = luaL_typename(L, 1);
+        if (t == LUA_TUSERDATA && tn && std::strcmp(tn, ("Instance")) == 0)
+        {
+            PushOriginalInstanceProxy(L, 1);
+            return 1;
+        }
+        luaL_argerror(L, 1, ("expected table, Instance, or nil"));
+    }
+
     if (g_originalEnvGlobal != L->global)
     {
         g_originalEnvRef = LUA_NOREF;

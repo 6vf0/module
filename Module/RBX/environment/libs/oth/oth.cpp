@@ -1018,6 +1018,8 @@ int tc(lua_State *L)
     g_inTrampoline.store(true, std::memory_order_release);
     if (requestedGameThread)
         g_trampolineGameThread.fetch_add(1, std::memory_order_acq_rel);
+    LOGF("TrampTrace", "tc enter L=%p target=%p req=%d g_tramp=%d", L, targetThread, requestedGameThread ? 1 : 0,
+         g_trampolineGameThread.load(std::memory_order_acquire));
 
     // Drop the fakeStack and options tables: stack is [fn, args...].
     if (top >= 3)
