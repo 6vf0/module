@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release|x64
+        run: msbuild Module/VynxVX.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /m /nologo /v:minimal
+
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "Module/x64/Release/Module.dll")) {
+            throw "Missing Module/x64/Release/Module.dll"
+          }
+          Get-ChildItem "Module/x64/Release" | Select-Object Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Module-Release-x64
+          path: |
+            Module/x64/Release/Module.dll
+            Module/x64/Release/decompiler.exe
+            Module/x64/Release/Tovek-LICENSE.txt
+          if-no-files-found: error
