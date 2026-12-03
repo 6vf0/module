@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -98,6 +99,16 @@ class c_ui
     static void fire_callback_str(int ref, const std::string &val);
     static void fire_callback_int(int ref, int val);
     static void fire_callback_color(int ref, float r, float g, float b, float a);
+
+    // A callback is queued by the render thread and run by the game thread:
+    // the Lua state is single-threaded and must never be entered from Present.
+    static void queue_callback(std::function<void(lua_State *)> callback);
+    static void run_pending_callbacks(lua_State *L);
+
+    // Toasts are queued from any thread and inserted by the render thread,
+    // which is the only thread allowed to touch ImGui.
+    static void queue_toast(const std::string &title, const std::string &content);
+    static void flush_toasts();
 
     static void add_tab(const std::string &name = (""), const std::string &content = (""));
     static void close_tab(int index);

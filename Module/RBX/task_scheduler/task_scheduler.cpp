@@ -13,6 +13,7 @@
 #include <RBX/execution/execution.hpp>
 #include <RBX/task_scheduler/task_scheduler.hpp>
 #include <Renderer/Renderer.hpp>
+#include <Renderer/ui/ui.h>
 #include <Utilitys/Globals.hpp>
 #include <Utilitys/Log.hpp>
 #include <Utilitys/Utils.hpp>
@@ -328,11 +329,8 @@ void Reset()
     Shared::ExecutorClosures.clear();
     Raknet::ResetHook(false);
 
-    ImGuiToast toast(ImGuiToastType_Info, 5000);
-    toast.set_title("TPHandler");
-    toast.set_content("Cleanup done");
-
-    ImGui::InsertNotification(toast);
+    // ImGui belongs to the render thread; this runs on the game thread.
+    module::core::graphics::ui::c_ui::queue_toast("TPHandler", "Cleanup done");
 }
 
 static bool InitializeGameImpl()
@@ -436,6 +434,10 @@ static bool ExecuteGameImpl()
         if (!Script.empty())
             Execution::ExecuteScript(Shared::ExploitThread, std::move(Script));
     }
+
+    // UI callbacks are queued by the render thread and run here, on the thread
+    // that owns the Lua state.
+    module::core::graphics::ui::c_ui::run_pending_callbacks(Shared::ExploitThread);
 
     DrawingImmediate::Render(Shared::ExploitThread);
     if (!Raknet::hooked)

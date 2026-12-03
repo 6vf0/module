@@ -357,6 +357,10 @@ HRESULT WINAPI module::core::graphics::c_graphics::hk_present(IDXGISwapChain *sw
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
 
+    // Toasts queued by game-thread code are inserted here, the only thread
+    // that touches ImGui.
+    ui::c_ui::flush_toasts();
+
     DrawingImmediate::RenderOverlay();
 
     if (show_ui)

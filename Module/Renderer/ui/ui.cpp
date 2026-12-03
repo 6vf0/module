@@ -1,11 +1,14 @@
 ﻿#include "ui.h"
 #include "../graphics.h"
 
+#include <imgui/addons/imgui_notify.h>
 #include <imgui/imgui.h>
 #include <imgui/imgui_internal.h>
 
 #include <chrono>
 #include <cstdio>
+#include <functional>
+#include <mutex>
 
 #include <RBX/task_scheduler/task_scheduler.hpp>
 #include <globals.h>
@@ -43,108 +46,190 @@ static const char *script_sources[] = {
     ("loadstring(game:HttpGet(\"https://github.com/notpoiu/cobalt/releases/latest/download/Cobalt.luau\"))()"),
     ("loadstring(game:HttpGet(\"https://raw.githubusercontent.com/infyiff/backup/main/dex.lua\"))()")};
 
+namespace
+{
+constexpr size_t kMaxQueuedCallbacks = 512;
+constexpr size_t kMaxQueuedToasts = 32;
+
+std::mutex &callback_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::deque<std::function<void(lua_State *)>> &callback_queue()
+{
+    static std::deque<std::function<void(lua_State *)>> queue;
+    return queue;
+}
+
+struct pending_toast_t
+{
+    std::string title;
+    std::string content;
+};
+
+std::mutex &toast_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::deque<pending_toast_t> &toast_queue()
+{
+    static std::deque<pending_toast_t> queue;
+    return queue;
+}
+} // namespace
+
+void module::core::graphics::ui::c_ui::queue_callback(std::function<void(lua_State *)> callback)
+{
+    if (!callback)
+        return;
+    std::lock_guard<std::mutex> lock(callback_mutex());
+    // Drop the oldest when the game thread is not draining, so a stalled
+    // scheduler cannot grow this without bound.
+    if (callback_queue().size() >= kMaxQueuedCallbacks)
+        callback_queue().pop_front();
+    callback_queue().push_back(std::move(callback));
+}
+
+void module::core::graphics::ui::c_ui::run_pending_callbacks(lua_State *L)
+{
+    std::deque<std::function<void(lua_State *)>> batch;
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex());
+        batch.swap(callback_queue());
+    }
+
+    if (!L)
+        return;
+
+    for (auto &callback : batch)
+        callback(L);
+}
+
+void module::core::graphics::ui::c_ui::queue_toast(const std::string &title, const std::string &content)
+{
+    std::lock_guard<std::mutex> lock(toast_mutex());
+    if (toast_queue().size() >= kMaxQueuedToasts)
+        toast_queue().pop_front();
+    toast_queue().push_back({title, content});
+}
+
+void module::core::graphics::ui::c_ui::flush_toasts()
+{
+    std::deque<pending_toast_t> batch;
+    {
+        std::lock_guard<std::mutex> lock(toast_mutex());
+        batch.swap(toast_queue());
+    }
+
+    for (auto &toast : batch)
+    {
+        ImGuiToast entry(ImGuiToastType_Info, 5000);
+        entry.set_title("%s", toast.title.c_str());
+        entry.set_content("%s", toast.content.c_str());
+        ImGui::InsertNotification(entry);
+    }
+}
+
 void module::core::graphics::ui::c_ui::fire_callback_void(int ref)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pcall(L, 0, 0, 0);
+    queue_callback([ref](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pcall(L, 0, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::fire_callback_bool(int ref, bool val)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pushboolean(L, val);
-    lua_pcall(L, 1, 0, 0);
+    queue_callback([ref, val](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pushboolean(L, val);
+        lua_pcall(L, 1, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::fire_callback_float(int ref, float val)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pushnumber(L, val);
-    lua_pcall(L, 1, 0, 0);
+    queue_callback([ref, val](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pushnumber(L, val);
+        lua_pcall(L, 1, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::fire_callback_str(int ref, const std::string &val)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pushstring(L, val.c_str());
-    lua_pcall(L, 1, 0, 0);
+    queue_callback([ref, val](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pushstring(L, val.c_str());
+        lua_pcall(L, 1, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::fire_callback_int(int ref, int val)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pushinteger(L, val);
-    lua_pcall(L, 1, 0, 0);
+    queue_callback([ref, val](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pushinteger(L, val);
+        lua_pcall(L, 1, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::fire_callback_color(int ref, float r, float g, float b, float a)
 {
     if (ref == LUA_NOREF || ref == LUA_REFNIL)
         return;
-    lua_State *L = globals.exploit_thread;
-    if (!L)
-        return;
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_pushnumber(L, r);
-    lua_pushnumber(L, g);
-    lua_pushnumber(L, b);
-    lua_pushnumber(L, a);
-    lua_pcall(L, 4, 0, 0);
+    queue_callback([ref, r, g, b, a](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_isfunction(L, -1))
+        {
+            lua_pop(L, 1);
+            return;
+        }
+        lua_pushnumber(L, r);
+        lua_pushnumber(L, g);
+        lua_pushnumber(L, b);
+        lua_pushnumber(L, a);
+        lua_pcall(L, 4, 0, 0);
+    });
 }
 
 void module::core::graphics::ui::c_ui::add_tab(const std::string &name, const std::string &content)
