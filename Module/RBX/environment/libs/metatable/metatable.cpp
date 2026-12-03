@@ -46,7 +46,7 @@ int setreadonly(lua_State *L)
 
     luaL_checktype(L, 1, LUA_TTABLE);
     luaL_checktype(L, 2, LUA_TBOOLEAN);
-    hvalue(luaA_toobject(L, 1))->readonly = lua_toboolean(L, 2);
+    lua_setreadonly(L, 1, lua_toboolean(L, 2));
     return 0;
 }
 
@@ -54,7 +54,7 @@ int isreadonly(lua_State *L)
 {
 
     luaL_checktype(L, 1, LUA_TTABLE);
-    lua_pushboolean(L, hvalue(luaA_toobject(L, 1))->readonly);
+    lua_pushboolean(L, lua_getreadonly(L, 1));
     return 1;
 }
 
@@ -101,10 +101,7 @@ int makereadonly(lua_State *L)
 {
 
     luaL_checktype(L, 1, LUA_TTABLE);
-
-    LuaTable *table = hvalue(luaA_toobject(L, 1));
-
-    table->readonly = true;
+    lua_setreadonly(L, 1, 1);
 
     return 0;
 }
@@ -113,10 +110,7 @@ int makewriteable(lua_State *L)
 {
 
     luaL_checktype(L, 1, LUA_TTABLE);
-
-    LuaTable *table = hvalue(luaA_toobject(L, 1));
-
-    table->readonly = false;
+    lua_setreadonly(L, 1, 0);
 
     return 0;
 }
@@ -204,9 +198,8 @@ inline int hookmetamethod(lua_State *L)
 
     if (strcmp(metamethod, "__namecall") == 0)
     {
-        LuaTable *mt = hvalue(luaA_toobject(L, mt_idx));
-        const bool wasReadOnly = mt->readonly;
-        mt->readonly = false;
+        const int wasReadOnly = lua_getreadonly(L, mt_idx);
+        lua_setreadonly(L, mt_idx, 0);
 
         Closure *hookClosure = clvalue(luaA_toobject(L, 3));
         const bool isRestore = (target == hookClosure) ||
@@ -237,7 +230,7 @@ inline int hookmetamethod(lua_State *L)
             lua_setfield(L, mt_idx, "__namecall");
         }
 
-        mt->readonly = wasReadOnly;
+        lua_setreadonly(L, mt_idx, wasReadOnly);
         lua_pushvalue(L, old_method);
         return 1;
     }

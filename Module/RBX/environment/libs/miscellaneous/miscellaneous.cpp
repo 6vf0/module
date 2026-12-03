@@ -2169,4 +2169,13 @@ void register_lib(lua_State *L)
     Environment->make_global(L, ("getfunctionreferences"), getfunctionreferences, Miscellaneous::funcnameinc++);
     RegisterMessageBoxGlobal(L);
 }
+
+void ResetLibraryState()
+{
+    g_genvProxyRef = LUA_NOREF;
+    g_genvProxyGlobal = nullptr;
+    g_genvProxyGt = nullptr;
+    g_originalEnvRef = LUA_NOREF;
+    g_originalEnvGlobal = nullptr;
+}
 } // namespace Miscellaneous

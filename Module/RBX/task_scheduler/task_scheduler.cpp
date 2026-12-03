@@ -3,6 +3,7 @@
 #include <RBX/environment/libs/closures/closures.hpp>
 #include <RBX/environment/libs/drawing/drawing.hpp>
 #include <RBX/environment/libs/drawingimmediate/drawingimmediate.hpp>
+#include <RBX/environment/libs/miscellaneous/miscellaneous.hpp>
 #include <RBX/environment/libs/oth/oth.hpp>
 #include <RBX/environment/libs/raknet/raknet.hpp>
 #include <RBX/environment/libs/reflection/reflection.hpp>
@@ -308,6 +309,7 @@ void Reset()
     Signals::ResetLibraryState();
     Reflection::ResetLibraryState();
     Actor::ResetLibraryState();
+    Miscellaneous::ResetLibraryState();
     Oth::ResetLibrary();
 
     Shared::ExploitThread = nullptr;
