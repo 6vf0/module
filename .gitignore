@@ -55,7 +55,7 @@ Emulator/.vsbuild/
 Module/build/
 Module/build_verify/
 Module/.vsbuild/
-UI/
+/UI/
 
 # OS
 Thumbs.db
