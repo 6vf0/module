@@ -2,7 +2,61 @@
 #include <Utilitys/Communication/Communication.hpp>
 #include <Utilitys/Globals.hpp>
 #include <Utilitys/Log.hpp>
+#include <random>
 #include <thread>
+
+namespace
+{
+// 32 hex characters, written next to the crash logs so only this user's tools
+// can find it. The console/libcurl path is deliberately not used.
+constexpr size_t kTokenBytes = 32;
+
+std::string g_token;
+
+std::string GenerateToken()
+{
+    static const char *const hex = "0123456789abcdef";
+    std::random_device device;
+    std::string token;
+    token.reserve(kTokenBytes);
+    for (size_t index = 0; index < kTokenBytes; ++index)
+        token += hex[device() & 0xF];
+    return token;
+}
+
+void WriteTokenFile(const std::string &token)
+{
+    char appdata[MAX_PATH]{};
+    if (!GetEnvironmentVariableA("LOCALAPPDATA", appdata, MAX_PATH) || appdata[0] == '\0')
+        return;
+
+    const std::string folder = std::string(appdata) + "\\Orion";
+    CreateDirectoryA(folder.c_str(), nullptr);
+
+    const std::string path = folder + "\\port.token";
+    HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        LOGF("Communication", "Could not write token file: %d", GetLastError());
+        return;
+    }
+
+    DWORD written = 0;
+    WriteFile(file, token.data(), static_cast<DWORD>(token.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
+bool TokenMatches(const char *received)
+{
+    if (g_token.size() != kTokenBytes)
+        return false;
+
+    unsigned char difference = 0;
+    for (size_t index = 0; index < kTokenBytes; ++index)
+        difference |= static_cast<unsigned char>(received[index]) ^ static_cast<unsigned char>(g_token[index]);
+    return difference == 0;
+}
+} // namespace
 
 bool ReadExactSocket(SOCKET Socket, void *Buffer, size_t Size)
 {
@@ -29,6 +83,9 @@ void TcpServer()
     SOCKET ListenSocket = INVALID_SOCKET;
     SOCKET ClientSocket = INVALID_SOCKET;
 
+    g_token = GenerateToken();
+    WriteTokenFile(g_token);
+
     addrinfo Hints{};
     addrinfo *Result = nullptr;
 
@@ -51,8 +108,8 @@ void TcpServer()
         return;
     }
 
-    BOOL Opt = TRUE;
-    setsockopt(ListenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&Opt), sizeof(Opt));
+    // No SO_REUSEADDR: it would let another local process take the port first
+    // and speak for the module.
     if (bind(ListenSocket, Result->ai_addr, static_cast<int>(Result->ai_addrlen)) == SOCKET_ERROR)
     {
         LOGF("Communication", "TCP bind failed: %d", WSAGetLastError());
@@ -78,6 +135,14 @@ void TcpServer()
         if (ClientSocket == INVALID_SOCKET)
         {
             Sleep(100);
+            continue;
+        }
+
+        char ReceivedToken[kTokenBytes]{};
+        if (!ReadExactSocket(ClientSocket, ReceivedToken, sizeof(ReceivedToken)) || !TokenMatches(ReceivedToken))
+        {
+            LOGF("Communication", "Rejected connection with a bad token");
+            closesocket(ClientSocket);
             continue;
         }
 

@@ -33,6 +33,7 @@ VERSION_DIR = EXPLOITSTRAP / "Versions" / "version-a6be0dc9d0dd480e"
 PLAYER_LOGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
 MSBUILD = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2026\BuildTools\MSBuild\Current\Bin\MSBuild.exe")
 MODULE_SRC = ROOT / "Module" / "x64" / "Release" / "Module.dll"
+TOKEN_PATH = Path(os.environ.get("LOCALAPPDATA", "")) / "Orion" / "port.token"
 DECOMPILER_SRC = ROOT / "Module" / "Dependencies" / "Tovek" / "decompiler.exe"
 OFFICIAL_SCRIPT = ROOT / "Module" / ".maintenance" / "sunc-official.lua"
 OUT_DIR = ROOT / "Module" / ".maintenance"
@@ -173,9 +174,22 @@ def process_responding(pid: int) -> bool | None:
     return None
 
 
-def port_ready(pid: int | None = None) -> bool:
+def read_token() -> bytes:
     try:
-        with socket.create_connection(("127.0.0.1", 6969), timeout=1.0):
+        token = TOKEN_PATH.read_bytes().strip()
+    except OSError as error:
+        raise RuntimeError(f"cannot read port token at {TOKEN_PATH}: {error}") from error
+    if len(token) != 32:
+        raise RuntimeError(f"port token at {TOKEN_PATH} is {len(token)} bytes, expected 32")
+    return token
+
+
+def port_ready() -> bool:
+    """Open a handshake and close without a script: the module answers by
+    holding the socket open long enough to read a length, then dropping it."""
+    try:
+        with socket.create_connection(("127.0.0.1", 6969), timeout=1.0) as s:
+            s.sendall(read_token())
             return True
     except Exception:
         return False
@@ -183,6 +197,7 @@ def port_ready(pid: int | None = None) -> bool:
 
 def send_script_bytes(data: bytes) -> None:
     with socket.create_connection(("127.0.0.1", 6969), timeout=5.0) as s:
+        s.sendall(read_token())
         s.sendall(struct.pack("!I", len(data)) + data)
 
 
@@ -223,7 +238,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
     while time.monotonic() < deadline:
         if not process_alive(pid):
             raise RuntimeError("Roblox exited before module ready (port 6969)")
-        if port_ready(pid):
+        if port_ready():
             break
         time.sleep(0.5)
     else:
