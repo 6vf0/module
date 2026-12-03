@@ -38,7 +38,7 @@ void MainThread(HMODULE hModule)
     LOGF("Module", "Execution diagnostics build started; pid=%lu", GetCurrentProcessId());
     char appdata[MAX_PATH] = {};
     if (GetEnvironmentVariableA(("APPDATA"), appdata, MAX_PATH) && appdata[0] != '\0')
-        Shared::workspace_folder = std::filesystem::path(appdata) / GenerateRandomName(10) / ("workspace");
+        Shared::workspace_folder = std::filesystem::path(appdata) / ("Orion") / ("workspace");
     else
         Shared::workspace_folder = std::filesystem::path(("workspace"));
 
