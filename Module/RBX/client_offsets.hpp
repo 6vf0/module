@@ -439,7 +439,6 @@ const uintptr_t Children                         = 0x70;
         const uintptr_t ValueGetSetBoolVftable             = REBASE(0x72A7998);
         const uintptr_t ValueGetSetDynamicBoolVftable      = REBASE(0x72A7650);
         const uintptr_t ValueGetSetChannelVftable          = REBASE(0x72A7538);
-        const uintptr_t LuauCIProto                        = REBASE(0x0);
         const uintptr_t UseRbxTransportClient              = REBASE(0x829C428);
         const uintptr_t RakNetFallbackToRbxTransport       = REBASE(0x82B0390);
         namespace Reg {
