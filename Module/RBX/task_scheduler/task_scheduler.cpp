@@ -31,7 +31,6 @@
 #include <chrono>
 #include <string>
 
-#include <imgui/imgui_internal.h>
 namespace
 {
 thread_local std::string LastSchedulerError;
