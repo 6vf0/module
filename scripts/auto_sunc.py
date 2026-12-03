@@ -13,8 +13,6 @@ Run: python auto_sunc.py [--runs N] [--timeout S] [--no-deploy] [--script PATH]
 from __future__ import annotations
 
 import argparse
-import ctypes
-from ctypes import wintypes
 import datetime
 import json
 import os
@@ -123,32 +121,31 @@ def deploy() -> dict:
     return {"path": str(VERSION_DIR / "module.dll"), "bytes": st.st_size, "mtime": st.st_mtime}
 
 
-def read_shared(path: Path) -> str:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                   ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    kernel.CreateFileW.restype = wintypes.HANDLE
-    kernel.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
-                                ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel.CreateFileW(str(path), 0x80000000, 7, None, 3, 0, None)
-    if handle == ctypes.c_void_p(-1).value:
-        if ctypes.get_last_error() in (2, 3):
-            return ""
-        raise ctypes.WinError(ctypes.get_last_error())
-    chunks = []
-    try:
-        buf = ctypes.create_string_buffer(65536)
-        count = wintypes.DWORD()
-        while True:
-            if not kernel.ReadFile(handle, buf, len(buf), ctypes.byref(count), None):
-                raise ctypes.WinError(ctypes.get_last_error())
-            if not count.value:
-                break
-            chunks.append(buf.raw[:count.value])
-    finally:
-        kernel.CloseHandle(handle)
-    return b"".join(chunks).decode("utf-8", errors="replace")
+class LogTail:
+    """Incremental reader for one growing player log.
+
+    Reading the whole file every second is quadratic over a run: the log
+    reaches megabytes and every poll re-decodes it from byte 0. This keeps the
+    offset and only decodes what was appended.
+    """
+
+    def __init__(self) -> None:
+        self._path: Path | None = None
+        self._offset = 0
+        self.text = ""
+
+    def read(self, path: Path) -> str:
+        if path != self._path:
+            self._path, self._offset, self.text = path, 0, ""
+        try:
+            with path.open("rb") as handle:
+                handle.seek(self._offset)
+                chunk = handle.read()
+        except OSError:
+            return self.text
+        self._offset += len(chunk)
+        self.text += chunk.decode("utf-8", errors="replace")
+        return self.text
 
 
 def console_lines(output: str):
@@ -295,6 +292,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
     # finished loading; the module then queues it but it never executes and the
     # run looks like a hang with no output. Re-submit until the player log shows
     # the script actually produced output.
+    tail = LogTail()
     deadline = time.monotonic() + 240
     attempt = 0
     while True:
@@ -306,10 +304,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
         while time.monotonic() < wait_until:
             candidate = find_player_log(start_time)
             if candidate:
-                try:
-                    text = read_shared(candidate)
-                except Exception:
-                    text = ""
+                text = tail.read(candidate)
                 if any(marker in text for marker in ("STARTING sUNC test", "🌷", "✅", "❌", "[RUN]", "DIAG", "[MD]")):
                     break
             time.sleep(0.5)
@@ -355,10 +350,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
                 log(f"player log: {player_log}")
 
         if player_log:
-            try:
-                output = read_shared(player_log)
-            except Exception:
-                output = ""
+            output = tail.read(player_log)
             if "Client has been disconnected with reason:" in output:
                 raise RuntimeError("Roblox disconnected from server")
             lines, checks, summaries = parse_report(output)
@@ -386,10 +378,7 @@ def run_once(script_path: Path, timeout: int, run_id: str) -> dict:
             if has_done or (has_summary and checks_seen >= 1):
                 # the suite publishes its r.sunc.su link after the summary
                 time.sleep(30)
-                try:
-                    output = read_shared(player_log)
-                except Exception:
-                    pass
+                output = tail.read(player_log)
                 lines, checks, summaries = parse_report(output)
                 report = {
                     "status": "completed",

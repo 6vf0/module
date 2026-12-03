@@ -14,13 +14,13 @@ import re
 import time
 
 from auto_sunc import (
+    LogTail,
     ROOT,
     kill_roblox,
     launch_place,
     find_player_log,
     process_alive,
     port_ready,
-    read_shared,
     send_script_bytes,
 )
 
@@ -91,6 +91,7 @@ def run_once(script: Path, timeout: int, run_id: str) -> dict:
     send_script_bytes(READINESS + script.read_bytes())
     log("submitted debUNC runner")
     player_log = None
+    tail = LogTail()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not process_alive(pid):
@@ -100,7 +101,7 @@ def run_once(script: Path, timeout: int, run_id: str) -> dict:
             if player_log:
                 log(f"player log: {player_log}")
         if player_log:
-            output = read_shared(player_log)
+            output = tail.read(player_log)
             report = parse(output)
             if report["finished"]:
                 report.update({"status": "completed", "run_id": run_id, "place_id": PLACE_ID,
