@@ -116,6 +116,9 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--script", type=Path, default=SCRIPT)
     args = ap.parse_args()
+    if not args.script.is_file():
+        log(f"missing test script: {args.script} - commit it or pass --script")
+        return 2
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     results = []
     try:

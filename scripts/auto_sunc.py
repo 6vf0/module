@@ -430,6 +430,10 @@ def main() -> int:
     args = ap.parse_args()
     PLACE_ID = args.place_id
 
+    if not args.script.is_file():
+        log(f"missing test script: {args.script} - commit it or pass --script")
+        return 2
+
     if args.finish_log:
         text = args.finish_log.read_text(encoding="utf-8", errors="replace")
         _, checks, summaries = parse_report(text)
