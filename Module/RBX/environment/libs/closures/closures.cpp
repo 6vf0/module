@@ -233,8 +233,9 @@ void register_lib(lua_State *L)
 
     // Installed on-demand by hookmetamethod / setstackhidden so native debug.info
     // stays untouched for scripts that do not hook metamethods or hide frames.
-    // ensure_debug_info_hook(L);
-    // ensure_debug_traceback_hook(L);
+    ensure_debug_info_hook(L);
+    ensure_debug_traceback_hook(L);
+    ensure_error_hook(L);
     // ensure_fenv_globals(L);
 }
 } // namespace Closures

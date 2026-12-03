@@ -1527,16 +1527,20 @@ static int debug_traceback_wrapper(lua_State *L)
     // copy of the VM and the one the game runs, and it plays no part in
     // alignment anyway.
     std::vector<std::string> prefixes;
+    std::vector<std::string> formattedLines;
     std::vector<bool> hidden;
     {
         lua_Debug ar;
-        for (int i = walkStart; lua_getinfo(L1, i, "fsl", &ar); ++i)
+        for (int i = walkStart; lua_getinfo(L1, i, "fsln", &ar); ++i)
         {
             bool isHidden = false;
+            const char *fallbackName = nullptr;
             if (lua_isfunction(L1, -1))
             {
                 Closure *cl = clvalue(index2addr(L1, -1));
                 isHidden = cl && HiddenClosures.contains(cl);
+                if (!isHidden && cl && !cl->isC && cl->l.p && cl->l.p->debugname)
+                    fallbackName = getstr(cl->l.p->debugname);
             }
             lua_pop(L1, 1);
 
@@ -1552,9 +1556,51 @@ static int debug_traceback_wrapper(lua_State *L)
                 line += std::to_string(ar.currentline);
             }
 
+            std::string fmtLine = "Script '";
+            fmtLine += (ar.short_src ? ar.short_src : "Script");
+            fmtLine += "'";
+            if (ar.currentline > 0)
+            {
+                fmtLine += ", Line ";
+                fmtLine += std::to_string(ar.currentline);
+            }
+            const char *fnName = (ar.name && ar.name[0]) ? ar.name : fallbackName;
+            if (fnName && fnName[0])
+            {
+                fmtLine += " - function ";
+                fmtLine += fnName;
+            }
+
             prefixes.push_back(line);
+            formattedLines.push_back(std::move(fmtLine));
             hidden.push_back(isHidden);
         }
+    }
+
+    size_t len = 0;
+    const char *raw = lua_tolstring(L, 1, &len);
+    const std::string original(raw, len);
+
+    // Roblox's native debug.traceback omits executor loadstring frames and returns
+    // "Stack Begin\nStack End" with no frames in between. Fill them in from Luau
+    // frame info while still filtering out any hidden closures.
+    static const char EmptyStackMarker[] = "Stack Begin\nStack End";
+    const size_t markerPos = original.find(EmptyStackMarker);
+    if (markerPos != std::string::npos && !formattedLines.empty())
+    {
+        std::string rebuilt = original.substr(0, markerPos + sizeof("Stack Begin\n") - 1);
+        for (size_t k = 0; k < formattedLines.size(); ++k)
+        {
+            if (!hidden[k])
+            {
+                rebuilt += formattedLines[k];
+                rebuilt += '\n';
+            }
+        }
+        rebuilt += original.substr(markerPos + sizeof("Stack Begin\n") - 1);
+        lua_pushlstring(L, rebuilt.data(), rebuilt.size());
+        lua_replace(L, 1);
+        return lua_gettop(L);
     }
 
     bool anyHidden = false;
@@ -1562,10 +1608,6 @@ static int debug_traceback_wrapper(lua_State *L)
         anyHidden = anyHidden || h;
     if (!anyHidden || prefixes.empty())
         return results;
-
-    size_t len = 0;
-    const char *raw = lua_tolstring(L, 1, &len);
-    const std::string original(raw, len);
 
     if (original.empty() || original.back() != '\n')
         return results;
@@ -1679,8 +1721,14 @@ inline void ensure_debug_info_hook(lua_State *L)
 
     // Mutate debug.info in-place so the debug table identity stays intact
     // and isexecutorclosure(debug.info) remains false like native Roblox.
-    lua_getref(L, DebugInfoOriginalRef);
-    lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+    const bool hasOrigInfo = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+    if (!hasOrigInfo)
+    {
+        lua_getref(L, DebugInfoOriginalRef);
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+    }
     lua_setreadonly(L, dbgIdx, false);
     lua_pushcclosurek(L, debug_info_wrapper, ("info"), 0, DispatchContinuation);
     lua_setfield(L, dbgIdx, "info");
@@ -1721,11 +1769,109 @@ inline void ensure_debug_traceback_hook(lua_State *L)
     const int dbgReadonly = lua_getreadonly(L, dbgIdx);
 
     // Mutate debug.traceback in-place (0 upvalues) without marking it as an executor closure.
-    lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback"));
+    if (lua_isfunction(L, -1))
+    {
+        lua_pop(L, 2); // existing orig + fetched tb
+    }
+    else
+    {
+        lua_pop(L, 1);
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback"));
+    }
     lua_setreadonly(L, dbgIdx, false);
     lua_pushcclosurek(L, debug_traceback_wrapper, ("traceback"), 0, DispatchContinuation);
     lua_setfield(L, dbgIdx, "traceback");
     lua_setreadonly(L, dbgIdx, dbgReadonly);
+    lua_settop(L, top);
+}
+
+static int error_hidden_wrapper(lua_State *L)
+{
+    const int nargs = lua_gettop(L);
+    if (nargs >= 1 && lua_isstring(L, 1))
+    {
+        int level = (nargs >= 2 && !lua_isnil(L, 2)) ? static_cast<int>(luaL_checkinteger(L, 2)) : 1;
+        if (level > 0)
+        {
+            if (!HiddenClosures.empty())
+            {
+                lua_Debug ar;
+                if (lua_getinfo(L, level, "f", &ar))
+                {
+                    Closure *cl = lua_isfunction(L, -1) ? clvalue(index2addr(L, -1)) : nullptr;
+                    lua_pop(L, 1);
+                    if (cl && HiddenClosures.contains(cl))
+                    {
+                        // Strip location prefix directly without calling back into error().
+                        lua_pushvalue(L, 1);
+                        lua_error(L);
+                        return 0;
+                    }
+                }
+            }
+
+            // Compensate for this wrapper frame on the call stack when forwarding positive levels.
+            lua_pushvalue(L, 1);
+            lua_pushinteger(L, level + 1);
+            lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+            if (!lua_isfunction(L, -1) || clvalue(index2addr(L, -1))->c.f == error_hidden_wrapper)
+            {
+                lua_pop(L, 2);
+                lua_error(L);
+                return 0;
+            }
+            lua_insert(L, -3);
+            lua_call(L, 2, 0);
+            return 0;
+        }
+    }
+
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+    if (!lua_isfunction(L, -1) || clvalue(index2addr(L, -1))->c.f == error_hidden_wrapper)
+    {
+        lua_pop(L, 1);
+        if (nargs >= 1)
+            lua_pushvalue(L, 1);
+        else
+            lua_pushstring(L, "error");
+        lua_error(L);
+        return 0;
+    }
+    lua_insert(L, 1);
+    lua_call(L, nargs, 0);
+    return 0;
+}
+
+inline void ensure_error_hook(lua_State *L)
+{
+    const int top = lua_gettop(L);
+    lua_getglobal(L, "error");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_settop(L, top);
+        return;
+    }
+
+    Closure *errCl = clvalue(index2addr(L, -1));
+    if (errCl->isC && errCl->c.f == error_hidden_wrapper)
+    {
+        lua_settop(L, top);
+        return;
+    }
+
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+    if (lua_isfunction(L, -1))
+    {
+        lua_pop(L, 2); // existing orig + fetched err
+    }
+    else
+    {
+        lua_pop(L, 1);
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+    }
+    lua_pushcclosurek(L, error_hidden_wrapper, ("error"), 0, nullptr);
+    lua_setglobal(L, "error");
     lua_settop(L, top);
 }
 
@@ -2659,6 +2805,9 @@ inline int setstackhidden(lua_State *L)
 
         if (hidden)
         {
+            ensure_debug_info_hook(L);
+            ensure_debug_traceback_hook(L);
+            ensure_error_hook(L);
             // No library wrappers: lua_getinfo / luaL_traceback /
             // luaL_where consult the frame filter inside the VM, so a
             // captured reference to debug.info is filtered too.
@@ -2679,7 +2828,12 @@ inline int setstackhidden(lua_State *L)
     Closure *cl = clvalue(index2addr(L, 1));
 
     if (hidden)
+    {
+        ensure_debug_info_hook(L);
+        ensure_debug_traceback_hook(L);
+        ensure_error_hook(L);
         HideClosure(L, cl);
+    }
     else
         UnhideClosure(L, cl);
 
