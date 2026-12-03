@@ -27,6 +27,9 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      # The project targets v145 (Visual Studio 2026 build tools). A hosted
+      # windows-latest image ships VS 2022, so this needs a runner image that
+      # includes the v145 toolset.
       - name: Build Release|x64
         run: msbuild Module/Orion.sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
 
