@@ -246,28 +246,36 @@ static bool IsGameLoaded(uintptr_t Datamodel)
 // Script Processing
 // ══════════════════════════════════════════════════════════════════════════════
 
+// Whole queue per tick: handing out one script per step made a batch of N
+// scripts cost N frames before the last one even loaded.
+static void DrainExecutionQueue(lua_State *L)
+{
+    std::vector<std::string> Pending;
+    {
+        std::lock_guard<std::mutex> lock(Shared::ExecutionRequestsMutex);
+        if (!L || Shared::ExecutionRequests.empty())
+            return;
+
+        Pending.reserve(Shared::ExecutionRequests.size());
+        for (std::string &Script : Shared::ExecutionRequests)
+            Pending.emplace_back(std::move(Script));
+        Shared::ExecutionRequests.clear();
+    }
+
+    for (std::string &Script : Pending)
+    {
+        if (!Script.empty())
+            Execution::ExecuteScript(L, std::move(Script));
+    }
+}
+
 int ScriptsHandler(lua_State *L)
 {
     lua_State *BoundExecutorThread = static_cast<lua_State *>(lua_touserdata(L, lua_upvalueindex(1)));
     if (!BoundExecutorThread || BoundExecutorThread != Shared::ExploitThread)
         return 0;
 
-    // drain the whole queue each tick — one script per step made a batch
-    // of N scripts cost N frames
-    for (;;)
-    {
-        std::string Script;
-        {
-            std::lock_guard<std::mutex> lock(Shared::ExecutionRequestsMutex);
-            if (Shared::ExecutionRequests.empty())
-                break;
-            Script = std::move(Shared::ExecutionRequests.front());
-            Shared::ExecutionRequests.erase(Shared::ExecutionRequests.begin());
-        }
-
-        if (!Script.empty())
-            Execution::ExecuteScript(BoundExecutorThread, std::move(Script));
-    }
+    DrainExecutionQueue(BoundExecutorThread);
 
     Raknet::ProcessCallbacks(BoundExecutorThread);
 
@@ -411,29 +419,7 @@ static bool InitializeGame()
 
 static bool ExecuteGameImpl()
 {
-    std::vector<std::string> Pending;
-
-    {
-        std::lock_guard<std::mutex> lock(Shared::ExecutionRequestsMutex);
-
-        if (Shared::ExploitThread && !Shared::ExecutionRequests.empty())
-        {
-            Pending.reserve(Shared::ExecutionRequests.size());
-
-            for (std::string &Script : Shared::ExecutionRequests)
-                Pending.emplace_back(std::move(Script));
-
-            Shared::ExecutionRequests.clear();
-        }
-    }
-
-    // Taking one script per step made every queued execution cost a frame, so a
-    // batch of N scripts took N frames before the last one even loaded.
-    for (std::string &Script : Pending)
-    {
-        if (!Script.empty())
-            Execution::ExecuteScript(Shared::ExploitThread, std::move(Script));
-    }
+    DrainExecutionQueue(Shared::ExploitThread);
 
     // UI callbacks are queued by the render thread and run here, on the thread
     // that owns the Lua state.
