@@ -89,7 +89,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <ExceptionHandling>Async</ExceptionHandling>
-      <AdditionalIncludeDirectories>$(ProjectDir)Dependencies\Luau2\Common\include;$(ProjectDir)Dependencies\Luau2\Ast\src;$(ProjectDir)Dependencies\Luau2\VM\include;$(ProjectDir)Dependencies\Luau2\VM\src;$(ProjectDir)Dependencies\Luau2;$(ProjectDir);$(ProjectDir)Dependencies\cpr\include;$(ProjectDir)Dependencies\curl\include;$(ProjectDir)Dependencies;$(ProjectDir)Dependencies\Zstd\include;$(ProjectDir)Dependencies\Luau2\Bytecode\include;$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\imgui;$(ProjectDir)Dependencies\ixwebsocket;$(ProjectDir)Dependencies\mbedtls\include;$(ProjectDir)Dependencies;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)Dependencies\Luau2\Common\include;$(ProjectDir)Dependencies\Luau2\Ast\src;$(ProjectDir)Dependencies\Luau2\VM\include;$(ProjectDir)Dependencies\Luau2\VM\src;$(ProjectDir)Dependencies\Luau2;$(ProjectDir);$(ProjectDir)Dependencies\cpr\include;$(ProjectDir)Dependencies\curl\include;$(ProjectDir)Dependencies;$(ProjectDir)Dependencies\Zstd\include;$(ProjectDir)Dependencies\Luau2\Bytecode\include;$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\imgui;$(ProjectDir)Dependencies\mbedtls\include;$(ProjectDir)Dependencies;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <BufferSecurityCheck>false</BufferSecurityCheck>
     </ClCompile>
@@ -112,7 +112,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <ExceptionHandling>Async</ExceptionHandling>
-      <AdditionalIncludeDirectories>$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\Luau2\Common\include;$(ProjectDir)Dependencies\Luau2\Ast\src;$(ProjectDir)Dependencies\Luau2\VM\include;$(ProjectDir)Dependencies\Luau2\VM\src;$(ProjectDir)Dependencies\Luau2;$(ProjectDir);$(ProjectDir)Dependencies\cpr\include;$(ProjectDir)Dependencies\curl\include;$(ProjectDir)Dependencies;$(ProjectDir)Dependencies\Zstd\include;$(ProjectDir)Dependencies\Luau2\Bytecode\include;$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\imgui;$(ProjectDir)Dependencies\ixwebsocket;$(ProjectDir)Dependencies\mbedtls\include;$(ProjectDir)Dependencies;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\Luau2\Common\include;$(ProjectDir)Dependencies\Luau2\Ast\src;$(ProjectDir)Dependencies\Luau2\VM\include;$(ProjectDir)Dependencies\Luau2\VM\src;$(ProjectDir)Dependencies\Luau2;$(ProjectDir);$(ProjectDir)Dependencies\cpr\include;$(ProjectDir)Dependencies\curl\include;$(ProjectDir)Dependencies;$(ProjectDir)Dependencies\Zstd\include;$(ProjectDir)Dependencies\Luau2\Bytecode\include;$(ProjectDir)Dependencies\Luau2\Compiler\include;$(ProjectDir)Dependencies\imgui;$(ProjectDir)Dependencies\mbedtls\include;$(ProjectDir)Dependencies;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -186,7 +186,6 @@
     <ClCompile Include="RBX\environment\libs\websocket\websocket.cpp" />
     <ClCompile Include="RBX\environment\libs\rconsole\rconsole.cpp" />
     <ClCompile Include="Dependencies\cpr\src\*.cpp" />
-    <ClCompile Include="Dependencies\ixwebsocket\*.cpp" Exclude="Dependencies\ixwebsocket\IXSocketMbedTLS.cpp;Dependencies\ixwebsocket\IXSocketOpenSSL.cpp;Dependencies\ixwebsocket\IXSocketAppleSSL.cpp" />
     <ClCompile Include="Dependencies\imgui\addons\TextEditor.cpp" />
     <ClCompile Include="Dependencies\imgui\backends\imgui_impl_dx11.cpp" />
     <ClCompile Include="Dependencies\imgui\backends\imgui_impl_win32.cpp" />
