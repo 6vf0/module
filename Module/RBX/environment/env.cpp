@@ -727,8 +727,8 @@ void EnvironmentAPI::initalizeEnvironment(lua_State *L)
     lua_setglobal(L, ("_G"));
     lua_newtable(L);
     lua_setglobal(L, ("shared"));
-    lua_pushcclosure(L, SetSharedGlobal, ("__vynx_set_shared"), 0);
-    lua_setglobal(L, ("__vynx_set_shared"));
+    lua_pushcclosure(L, SetSharedGlobal, ("__orion_set_shared"), 0);
+    lua_setglobal(L, ("__orion_set_shared"));
 
     // Signal library (Lua bootstrap)
     std::string signal = R"LUA(local Signal = {}

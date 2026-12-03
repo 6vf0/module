@@ -403,7 +403,7 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.build:
         log("building module...")
-        r = subprocess.run([str(MSBUILD), "Module/VynxVX.vcxproj", "/p:Configuration=Release", "/p:Platform=x64", "/m", "/nologo", "/v:minimal"], cwd=ROOT)
+        r = subprocess.run([str(MSBUILD), "Module/Orion.vcxproj", "/p:Configuration=Release", "/p:Platform=x64", "/m", "/nologo", "/v:minimal"], cwd=ROOT)
         if r.returncode != 0:
             log("build failed")
             return 2

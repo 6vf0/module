@@ -168,14 +168,14 @@ static LONG WINAPI Handler(EXCEPTION_POINTERS *ep)
     wchar_t folder[MAX_PATH]{};
     wchar_t path[MAX_PATH]{};
 
-    if (!ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX\\Crashlogs", folder, MAX_PATH))
+    if (!ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion\\Crashlogs", folder, MAX_PATH))
     {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
     // Create both levels — CreateDirectoryW only makes the leaf
     wchar_t base[MAX_PATH]{};
-    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX", base, MAX_PATH))
+    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion", base, MAX_PATH))
     {
         CreateDirectoryW(base, nullptr);
     }
@@ -193,7 +193,7 @@ static LONG WINAPI Handler(EXCEPTION_POINTERS *ep)
 
     fprintf(file,
             "========================================\n"
-            "VynxVX Crash Log\n"
+            "Orion Crash Log\n"
             "========================================\n\n"
             "time: %04u-%02u-%02u %02u:%02u:%02u\n"
             "pid:  %lu\n"
@@ -220,7 +220,7 @@ static LONG WINAPI Handler(EXCEPTION_POINTERS *ep)
 
         swprintf_s(message, L"A crash occurred.\n\nCrash log:\n%s", path);
 
-        MessageBoxW(nullptr, message, L"VynxVX", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(nullptr, message, L"Orion", MB_OK | MB_ICONERROR | MB_TOPMOST);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -252,10 +252,10 @@ static LONG WINAPI ContinueHandler(EXCEPTION_POINTERS *ep)
 
     wchar_t folder[MAX_PATH]{};
     wchar_t path[MAX_PATH]{};
-    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX\\Crashlogs", folder, MAX_PATH))
+    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion\\Crashlogs", folder, MAX_PATH))
     {
         wchar_t base[MAX_PATH]{};
-        if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX", base, MAX_PATH))
+        if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion", base, MAX_PATH))
             CreateDirectoryW(base, nullptr);
         CreateDirectoryW(folder, nullptr);
         swprintf_s(path, L"%s\\Crashlog_%lu.txt", folder, GetCurrentProcessId());
@@ -266,7 +266,7 @@ static LONG WINAPI ContinueHandler(EXCEPTION_POINTERS *ep)
             GetLocalTime(&time);
             fprintf(file,
                     "========================================\n"
-                    "VynxVX Crash Log (VCH)\n"
+                    "Orion Crash Log (VCH)\n"
                     "========================================\n\n"
                     "time: %04u-%02u-%02u %02u:%02u:%02u\n"
                     "pid:  %lu\n"
@@ -319,10 +319,10 @@ static LONG WINAPI VehLogger(EXCEPTION_POINTERS *ep)
     EnterCriticalSection(&vehLock);
     static wchar_t folder[MAX_PATH]{};
     static wchar_t path[MAX_PATH]{};
-    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX\\Crashlogs", folder, MAX_PATH))
+    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion\\Crashlogs", folder, MAX_PATH))
     {
         static wchar_t base[MAX_PATH]{};
-        if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX", base, MAX_PATH))
+        if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion", base, MAX_PATH))
             CreateDirectoryW(base, nullptr);
         CreateDirectoryW(folder, nullptr);
         swprintf_s(path, L"%s\\Veh_%lu.log", folder, GetCurrentProcessId());
@@ -347,10 +347,10 @@ static void WriteCrashNote(const char *reason)
 {
     wchar_t folder[MAX_PATH]{};
     wchar_t path[MAX_PATH]{};
-    if (!ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX\\Crashlogs", folder, MAX_PATH))
+    if (!ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion\\Crashlogs", folder, MAX_PATH))
         return;
     wchar_t base[MAX_PATH]{};
-    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\VynxVX", base, MAX_PATH))
+    if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Orion", base, MAX_PATH))
         CreateDirectoryW(base, nullptr);
     CreateDirectoryW(folder, nullptr);
     swprintf_s(path, L"%s\\Veh_%lu.log", folder, GetCurrentProcessId());

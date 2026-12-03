@@ -1389,7 +1389,7 @@ static int debug_info_wrapper(lua_State *L)
 
     // Resolve the original debug.info from registry so debug_info_wrapper keeps 0 upvalues.
     const int nargs = top;
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_info"));
     lua_insert(L, 1);
     lua_call(L, nargs, LUA_MULTRET);
     const int results = lua_gettop(L);
@@ -1513,7 +1513,7 @@ static int debug_traceback_wrapper(lua_State *L)
     const int walkStart = requested;
 
     const int nargs = lua_gettop(L);
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback")); // the real debug.traceback
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_traceback")); // the real debug.traceback
     lua_insert(L, 1);
     lua_call(L, nargs, LUA_MULTRET);
 
@@ -1721,13 +1721,13 @@ inline void ensure_debug_info_hook(lua_State *L)
 
     // Mutate debug.info in-place so the debug table identity stays intact
     // and isexecutorclosure(debug.info) remains false like native Roblox.
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_info"));
     const bool hasOrigInfo = lua_isfunction(L, -1);
     lua_pop(L, 1);
     if (!hasOrigInfo)
     {
         lua_getref(L, DebugInfoOriginalRef);
-        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_info"));
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_info"));
     }
     lua_setreadonly(L, dbgIdx, false);
     lua_pushcclosurek(L, debug_info_wrapper, ("info"), 0, DispatchContinuation);
@@ -1769,7 +1769,7 @@ inline void ensure_debug_traceback_hook(lua_State *L)
     const int dbgReadonly = lua_getreadonly(L, dbgIdx);
 
     // Mutate debug.traceback in-place (0 upvalues) without marking it as an executor closure.
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_traceback"));
     if (lua_isfunction(L, -1))
     {
         lua_pop(L, 2); // existing orig + fetched tb
@@ -1777,7 +1777,7 @@ inline void ensure_debug_traceback_hook(lua_State *L)
     else
     {
         lua_pop(L, 1);
-        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_dbg_traceback"));
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_dbg_traceback"));
     }
     lua_setreadonly(L, dbgIdx, false);
     lua_pushcclosurek(L, debug_traceback_wrapper, ("traceback"), 0, DispatchContinuation);
@@ -1814,7 +1814,7 @@ static int error_hidden_wrapper(lua_State *L)
             // Compensate for this wrapper frame on the call stack when forwarding positive levels.
             lua_pushvalue(L, 1);
             lua_pushinteger(L, level + 1);
-            lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+            lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_error"));
             if (!lua_isfunction(L, -1) || clvalue(index2addr(L, -1))->c.f == error_hidden_wrapper)
             {
                 lua_pop(L, 2);
@@ -1827,7 +1827,7 @@ static int error_hidden_wrapper(lua_State *L)
         }
     }
 
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_error"));
     if (!lua_isfunction(L, -1) || clvalue(index2addr(L, -1))->c.f == error_hidden_wrapper)
     {
         lua_pop(L, 1);
@@ -1860,7 +1860,7 @@ inline void ensure_error_hook(lua_State *L)
         return;
     }
 
-    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+    lua_rawgetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_error"));
     if (lua_isfunction(L, -1))
     {
         lua_pop(L, 2); // existing orig + fetched err
@@ -1868,7 +1868,7 @@ inline void ensure_error_hook(lua_State *L)
     else
     {
         lua_pop(L, 1);
-        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__vynx_orig_error"));
+        lua_rawsetfield(L, LUA_REGISTRYINDEX, ("__orion_orig_error"));
     }
     lua_pushcclosurek(L, error_hidden_wrapper, ("error"), 0, nullptr);
     lua_setglobal(L, "error");

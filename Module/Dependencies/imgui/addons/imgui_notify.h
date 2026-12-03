@@ -98,13 +98,13 @@ public:
 			case ImGuiToastType_None:
 				return NULL;
 			case ImGuiToastType_Success:
-				return "VynxVX";
+				return "Orion";
 			case ImGuiToastType_Warning:
-				return "VynxVX";
+				return "Orion";
 			case ImGuiToastType_Error:
-				return "VynxVX";
+				return "Orion";
 			case ImGuiToastType_Info:
-				return "VynxVX";
+				return "Orion";
 			default:
 				return NULL;
 			}
