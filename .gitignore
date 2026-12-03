@@ -32,6 +32,8 @@ __pycache__/
 
 # Logs / temp outputs
 auto-sunc-*.json
+Module/.maintenance/auto-sunc-*.json
+Module/.maintenance/auto-debunc-*.json
 agent_http_hit.txt
 agent_report.txt
 raknet_report*.txt
@@ -50,6 +52,7 @@ smoke_*.txt
 Emulator/build/
 Emulator/.vsbuild/
 Module/build/
+Module/build_verify/
 Module/.vsbuild/
 UI/
 
