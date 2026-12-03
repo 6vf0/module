@@ -49,6 +49,7 @@ smoke_*.txt
 *_last.log
 
 # Local runtime / binaries (deploy targets) - keep source scripts/docs
+scripts/
 Emulator/build/
 Emulator/.vsbuild/
 Module/build/
