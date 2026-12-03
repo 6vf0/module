@@ -28,7 +28,7 @@ jobs:
         uses: microsoft/setup-msbuild@v2
 
       - name: Build Release|x64
-        run: msbuild Module/Orion.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /m /nologo /v:minimal
+        run: msbuild Module/Orion.sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
 
       - name: Verify build output
         shell: pwsh
