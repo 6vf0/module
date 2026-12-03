@@ -729,7 +729,7 @@ void module::core::graphics::ui::c_ui::draw()
                 SameLine();
                 if (icon_button(("Copy"), ICON_COPY, 96.0f * scale, button_height, false))
                 {
-                    auto logs = log_mgr.get_log_info();
+                    const auto &logs = log_mgr.snapshot();
                     std::string out;
                     for (const auto &l : logs)
                     {
@@ -747,7 +747,7 @@ void module::core::graphics::ui::c_ui::draw()
                 ImVec2 avail = GetContentRegionAvail();
                 if (BeginChild(("##output_scroll"), avail, false, ImGuiWindowFlags_HorizontalScrollbar))
                 {
-                    auto logs = log_mgr.get_log_info();
+                    const auto &logs = log_mgr.snapshot();
                     const char *filter = filter_buf;
                     const bool has_filter = filter[0] != '\0';
                     for (const auto &l : logs)
