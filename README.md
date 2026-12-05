@@ -1,4 +1,4 @@
-ezanism on discord
+
 
 *only for skid purposes!*
 
